@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="description" content="FlowTree — a calm, fast, local-first personal outliner inspired by Workflowy." />
+  <meta name="color-scheme" content="light dark" />
+  <meta name="theme-color" content="#3B63D6" />
+  <title>FlowTree — Personal Outliner</title>
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Mobile backdrop -->
+    <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
+
+    <!-- Collapsible Sidebar -->
+    <aside id="sidebar" class="sidebar" aria-label="Workspace navigation">
+      <div class="sidebar-header">
+        <button id="brand-btn" class="brand-btn" type="button" title="Go to Home">
+          <span class="brand-mark" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 64 64" fill="none">
+              <rect width="64" height="64" rx="16" fill="currentColor"/>
+              <circle cx="19" cy="20" r="5.5" fill="var(--bg-canvas)"/>
+              <rect x="29" y="17" width="21" height="6" rx="3" fill="var(--bg-canvas)"/>
+              <circle cx="29" cy="34" r="4.5" fill="var(--bg-canvas)" fill-opacity="0.9"/>
+              <rect x="38" y="31.5" width="14" height="5" rx="2.5" fill="var(--bg-canvas)" fill-opacity="0.88"/>
+              <circle cx="29" cy="46.5" r="4.5" fill="var(--bg-canvas)" fill-opacity="0.65"/>
+              <rect x="38" y="44" width="10" height="5" rx="2.5" fill="var(--bg-canvas)" fill-opacity="0.65"/>
+            </svg>
+          </span>
+          <span class="brand-name">FlowTree</span>
+        </button>
+        <button id="sidebar-close-btn" class="icon-btn" type="button" aria-label="Close sidebar" title="Close sidebar (⌘\)">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M9 3v18"/></svg>
+        </button>
+      </div>
+
+      <div class="sidebar-quick">
+        <button id="sidebar-palette-btn" class="quick-jump-btn" type="button">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          <span>Quick jump…</span>
+          <kbd>⌘K</kbd>
+        </button>
+      </div>
+
+      <nav class="sidebar-nav">
+        <div class="nav-section">
+          <button id="nav-home-btn" class="nav-item active" type="button">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"/></svg>
+            <span>Home</span>
+            <span id="home-count" class="nav-count"></span>
+          </button>
+        </div>
+
+        <div class="nav-section" id="starred-section">
+          <div class="nav-section-label">Starred</div>
+          <ul id="starred-list" class="sidebar-list" aria-label="Starred nodes"></ul>
+          <p id="starred-empty" class="sidebar-empty">Star any bullet to pin it here.</p>
+        </div>
+
+        <div class="nav-section" id="tags-section">
+          <div class="nav-section-label">Tags</div>
+          <ul id="tags-list" class="sidebar-list" aria-label="Tags"></ul>
+          <p id="tags-empty" class="sidebar-empty">Use #tags in any bullet to organize.</p>
+        </div>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="sidebar-stats" id="sidebar-stats"></div>
+        <div class="sidebar-actions">
+          <button id="toggle-completed-btn" class="sidebar-action-btn" type="button" title="Toggle completed items">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+            <span id="toggle-completed-label">Hide completed</span>
+          </button>
+          <button id="open-io-btn" class="sidebar-action-btn" type="button">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+            <span>Import / Export</span>
+          </button>
+          <button id="open-sync-btn" class="sidebar-action-btn" type="button">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+            <span>GitHub Sync</span>
+            <span id="sync-badge" class="sync-badge" hidden></span>
+          </button>
+          <div class="sidebar-bottom-row">
+            <button id="theme-toggle-btn" class="icon-btn" type="button" title="Switch theme" aria-label="Switch theme">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+            </button>
+            <button id="open-shortcuts-btn" class="icon-btn" type="button" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>
+            </button>
+            <span id="theme-label" class="theme-label">System</span>
+            <span id="save-status" class="save-status" title="All changes saved locally">Saved</span>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="main-pane">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="sidebar-open-btn" class="icon-btn" type="button" aria-label="Open sidebar" title="Toggle sidebar (⌘\)">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M9 3v18"/></svg>
+          </button>
+          <nav id="breadcrumbs" class="breadcrumbs" aria-label="Breadcrumb"></nav>
+        </div>
+
+        <div class="topbar-right">
+          <div class="search-wrap" role="search">
+            <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <input id="search-input" class="search-input" type="search" placeholder="Search…" aria-label="Search bullets" autocomplete="off" spellcheck="false" />
+            <span id="search-count" class="search-count" hidden></span>
+            <button id="search-clear-btn" class="search-clear-btn" type="button" aria-label="Clear search" hidden>×</button>
+          </div>
+          <button id="undo-btn" class="icon-btn desktop-only" type="button" title="Undo (⌘Z)" aria-label="Undo">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
+          </button>
+          <button id="redo-btn" class="icon-btn desktop-only" type="button" title="Redo (⇧⌘Z)" aria-label="Redo">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3l3 2.7"/></svg>
+          </button>
+          <button id="expand-all-btn" class="icon-btn desktop-only" type="button" title="Expand all visible" aria-label="Expand all">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></svg>
+          </button>
+          <button id="collapse-all-btn" class="icon-btn desktop-only" type="button" title="Collapse all visible" aria-label="Collapse all">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 20 5-5 5 5"/><path d="m7 4 5 5 5-5"/></svg>
+          </button>
+          <button id="sync-quick-btn" class="icon-btn" type="button" title="Sync with GitHub Gist" aria-label="Sync with GitHub Gist" hidden>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <div id="scroll-container" class="scroll-container">
+        <div class="document-column">
+          <!-- Zoomed Parent Header -->
+          <div id="zoom-header" class="zoom-header"></div>
+
+          <!-- Search Banner -->
+          <div id="search-banner" class="search-banner" hidden>
+            <span id="search-banner-text"></span>
+            <button id="search-banner-clear" class="link-btn" type="button">Clear filter</button>
+          </div>
+
+          <!-- Tree Container -->
+          <ul id="tree-root" class="node-list root-list" role="tree" aria-label="Outline"></ul>
+
+          <!-- Empty State / Quick Add -->
+          <div id="empty-state" class="empty-state" hidden>
+            <p id="empty-state-msg">No items here yet.</p>
+          </div>
+
+          <button id="add-root-item-btn" class="add-item-btn" type="button">
+            <span class="plus-glyph" aria-hidden="true">+</span>
+            <span>Add bullet</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Mobile Sticky Edit Toolbar -->
+      <div id="mobile-toolbar" class="mobile-toolbar" aria-label="Formatting and structure actions" hidden>
+        <button data-action="outdent" type="button" title="Outdent" aria-label="Outdent">⇤</button>
+        <button data-action="indent" type="button" title="Indent" aria-label="Indent">⇥</button>
+        <button data-action="move-up" type="button" title="Move up" aria-label="Move up">↑</button>
+        <button data-action="move-down" type="button" title="Move down" aria-label="Move down">↓</button>
+        <button data-action="note" type="button" title="Toggle note" aria-label="Toggle note">Note</button>
+        <button data-action="complete" type="button" title="Complete" aria-label="Toggle complete">✓</button>
+        <button data-action="zoom" type="button" title="Zoom in" aria-label="Zoom in">Zoom</button>
+        <button data-action="delete" type="button" title="Delete" aria-label="Delete">⌫</button>
+      </div>
+    </main>
+  </div>
+
+  <!-- Node Context Popover -->
+  <div id="node-menu" class="node-menu" role="menu" hidden>
+    <button role="menuitem" data-menu="zoom" type="button">Zoom in <kbd>⌘]</kbd></button>
+    <button role="menuitem" data-menu="star" type="button" id="menu-star-label">Star item</button>
+    <button role="menuitem" data-menu="note" type="button">Add / edit note <kbd>⇧↵</kbd></button>
+    <button role="menuitem" data-menu="complete" type="button" id="menu-complete-label">Mark complete <kbd>⌘↵</kbd></button>
+    <button role="menuitem" data-menu="duplicate" type="button">Duplicate</button>
+    <button role="menuitem" data-menu="copy-md" type="button">Copy as Markdown</button>
+    <div class="menu-sep"></div>
+    <button role="menuitem" data-menu="delete" type="button" class="danger">Delete <kbd>⌫</kbd></button>
+  </div>
+
+  <!-- Command Palette Dialog -->
+  <dialog id="palette-dialog" class="dialog palette-dialog" aria-label="Quick jump and commands">
+    <div class="palette-input-row">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+      <input id="palette-input" type="text" placeholder="Jump to any bullet or run a command…" autocomplete="off" spellcheck="false" />
+      <kbd>Esc</kbd>
+    </div>
+    <ul id="palette-results" class="palette-results" role="listbox"></ul>
+  </dialog>
+
+  <!-- Import / Export Dialog -->
+  <dialog id="io-dialog" class="dialog modal-dialog" aria-labelledby="io-title">
+    <div class="modal-header">
+      <h2 id="io-title">Import &amp; Export</h2>
+      <button class="icon-btn" type="button" data-close-dialog="io-dialog" aria-label="Close">×</button>
+    </div>
+    <div class="modal-body">
+      <section class="modal-section">
+        <h3>Export your outline</h3>
+        <p class="muted">Save a backup or move your data anywhere. OPML works directly with Workflowy, Dynalist, and Logseq.</p>
+        <div class="btn-row">
+          <button id="export-json-btn" class="btn btn-primary" type="button">Download JSON</button>
+          <button id="export-opml-btn" class="btn" type="button">Download OPML</button>
+          <button id="export-md-btn" class="btn" type="button">Download Markdown</button>
+        </div>
+      </section>
+      <hr class="modal-divider" />
+      <section class="modal-section">
+        <h3>Import from file</h3>
+        <p class="muted">Supports FlowTree JSON, Workflowy OPML, and indented Markdown (<code>- item</code>).</p>
+        <div class="import-options">
+          <label class="radio-label">
+            <input type="radio" name="import-mode" value="append" checked />
+            <span>Append inside current view</span>
+          </label>
+          <label class="radio-label">
+            <input type="radio" name="import-mode" value="replace" />
+            <span>Replace entire outline</span>
+          </label>
+        </div>
+        <div class="btn-row">
+          <label class="btn btn-file">
+            Choose file…
+            <input id="import-file-input" type="file" accept=".json,.opml,.xml,.md,.txt" hidden />
+          </label>
+        </div>
+      </section>
+      <hr class="modal-divider" />
+      <section class="modal-section">
+        <h3>Workspace controls</h3>
+        <div class="btn-row">
+          <button id="load-demo-btn" class="btn" type="button">Load sample outline</button>
+          <button id="clear-completed-btn" class="btn" type="button">Delete completed items</button>
+        </div>
+      </section>
+    </div>
+  </dialog>
+
+  <!-- GitHub Gist Sync Dialog -->
+  <dialog id="sync-dialog" class="dialog modal-dialog" aria-labelledby="sync-title">
+    <div class="modal-header">
+      <h2 id="sync-title">GitHub Gist Sync</h2>
+      <button class="icon-btn" type="button" data-close-dialog="sync-dialog" aria-label="Close">×</button>
+    </div>
+    <div class="modal-body">
+      <p class="muted">
+        Optionally sync your outline across devices using a <strong>private GitHub Gist</strong>.
+        Your token stays strictly in this browser's <code>localStorage</code> and talks directly to <code>api.github.com</code>.
+      </p>
+      <div class="form-field">
+        <label for="sync-token-input">GitHub Personal Access Token (<code>gist</code> scope)</label>
+        <input id="sync-token-input" type="password" placeholder="ghp_…" autocomplete="off" />
+      </div>
+      <div class="form-field">
+        <label for="sync-gist-input">Gist ID <span class="muted">(leave blank to create a new private Gist)</span></label>
+        <input id="sync-gist-input" type="text" placeholder="Auto-created on first push" autocomplete="off" />
+      </div>
+      <label class="checkbox-label">
+        <input id="sync-auto-input" type="checkbox" />
+        <span>Auto-push changes 4 seconds after editing</span>
+      </label>
+      <div id="sync-status-msg" class="sync-status-msg muted"></div>
+      <div class="btn-row">
+        <button id="sync-save-btn" class="btn" type="button">Save settings</button>
+        <button id="sync-push-btn" class="btn btn-primary" type="button">Push to GitHub</button>
+        <button id="sync-pull-btn" class="btn" type="button">Pull from GitHub</button>
+        <button id="sync-disconnect-btn" class="btn btn-danger-outline" type="button">Disconnect</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Keyboard Shortcuts Dialog -->
+  <dialog id="shortcuts-dialog" class="dialog modal-dialog" aria-labelledby="shortcuts-title">
+    <div class="modal-header">
+      <h2 id="shortcuts-title">Keyboard Shortcuts</h2>
+      <button class="icon-btn" type="button" data-close-dialog="shortcuts-dialog" aria-label="Close">×</button>
+    </div>
+    <div class="modal-body shortcuts-grid">
+      <div>
+        <h3>Editing &amp; Structure</h3>
+        <dl class="shortcut-list">
+          <div><dt>New sibling / split</dt><dd><kbd>Enter</kbd></dd></div>
+          <div><dt>Add / edit note</dt><dd><kbd>⇧</kbd> <kbd>Enter</kbd></dd></div>
+          <div><dt>Indent</dt><dd><kbd>Tab</kbd></dd></div>
+          <div><dt>Outdent</dt><dd><kbd>⇧</kbd> <kbd>Tab</kbd></dd></div>
+          <div><dt>Move up / down</dt><dd><kbd>⌥</kbd> <kbd>⇧</kbd> <kbd>↑</kbd>/<kbd>↓</kbd></dd></div>
+          <div><dt>Complete / uncheck</dt><dd><kbd>⌘</kbd> <kbd>Enter</kbd></dd></div>
+          <div><dt>Delete empty / merge</dt><dd><kbd>Backspace</kbd></dd></div>
+          <div><dt>Undo / Redo</dt><dd><kbd>⌘</kbd> <kbd>Z</kbd> / <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>Z</kbd></dd></div>
+        </dl>
+      </div>
+      <div>
+        <h3>Navigation &amp; View</h3>
+        <dl class="shortcut-list">
+          <div><dt>Move between bullets</dt><dd><kbd>↑</kbd> / <kbd>↓</kbd></dd></div>
+          <div><dt>Zoom into bullet</dt><dd>Click dot or <kbd>⌘</kbd> <kbd>]</kbd></dd></div>
+          <div><dt>Zoom out</dt><dd><kbd>⌘</kbd> <kbd>[</kbd></dd></div>
+          <div><dt>Expand / collapse</dt><dd><kbd>⌘</kbd> <kbd>.</kbd></dd></div>
+          <div><dt>Quick jump &amp; actions</dt><dd><kbd>⌘</kbd> <kbd>K</kbd></dd></div>
+          <div><dt>Search</dt><dd><kbd>⌘</kbd> <kbd>F</kbd> or <kbd>/</kbd></dd></div>
+          <div><dt>Toggle sidebar</dt><dd><kbd>⌘</kbd> <kbd>\</kbd></dd></div>
+          <div><dt>Show shortcuts</dt><dd><kbd>?</kbd></dd></div>
+        </dl>
+        <h3 style="margin-top: 1.25rem;">Inline formatting</h3>
+        <p class="muted">Type <code>#tag</code>, <code>@person</code>, <code>**bold**</code>, <code>*italic*</code>, <code>`code`</code>, <code>~~strike~~</code>, or paste any <code>https://</code> link.</p>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="true"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

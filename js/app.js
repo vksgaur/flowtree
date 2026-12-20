@@ -1,0 +1,1780 @@
+// FlowTree — Main UI Controller & Interaction Engine
+
+import { OutlineStore, buildDemoState } from './store.js';
+import { renderRichText, plainPreview } from './parser.js';
+import {
+  exportJSON,
+  exportOPML,
+  exportMarkdown,
+  parseImportedContent,
+  triggerDownload,
+} from './io.js';
+import { getSavedToken, setSavedToken, pushToGist, pullFromGist } from './sync.js';
+
+// ==========================================================================
+// DOM References
+// ==========================================================================
+
+const el = {
+  app: document.getElementById('app'),
+  sidebar: document.getElementById('sidebar'),
+  sidebarBackdrop: document.getElementById('sidebar-backdrop'),
+  sidebarOpenBtn: document.getElementById('sidebar-open-btn'),
+  sidebarCloseBtn: document.getElementById('sidebar-close-btn'),
+  brandBtn: document.getElementById('brand-btn'),
+  sidebarPaletteBtn: document.getElementById('sidebar-palette-btn'),
+  navHomeBtn: document.getElementById('nav-home-btn'),
+  homeCount: document.getElementById('home-count'),
+  starredList: document.getElementById('starred-list'),
+  starredEmpty: document.getElementById('starred-empty'),
+  tagsList: document.getElementById('tags-list'),
+  tagsEmpty: document.getElementById('tags-empty'),
+  sidebarStats: document.getElementById('sidebar-stats'),
+  toggleCompletedBtn: document.getElementById('toggle-completed-btn'),
+  toggleCompletedLabel: document.getElementById('toggle-completed-label'),
+  openIoBtn: document.getElementById('open-io-btn'),
+  openSyncBtn: document.getElementById('open-sync-btn'),
+  syncBadge: document.getElementById('sync-badge'),
+  syncQuickBtn: document.getElementById('sync-quick-btn'),
+  themeToggleBtn: document.getElementById('theme-toggle-btn'),
+  themeLabel: document.getElementById('theme-label'),
+  openShortcutsBtn: document.getElementById('open-shortcuts-btn'),
+  saveStatus: document.getElementById('save-status'),
+
+  breadcrumbs: document.getElementById('breadcrumbs'),
+  searchInput: document.getElementById('search-input'),
+  searchCount: document.getElementById('search-count'),
+  searchClearBtn: document.getElementById('search-clear-btn'),
+  undoBtn: document.getElementById('undo-btn'),
+  redoBtn: document.getElementById('redo-btn'),
+  expandAllBtn: document.getElementById('expand-all-btn'),
+  collapseAllBtn: document.getElementById('collapse-all-btn'),
+
+  scrollContainer: document.getElementById('scroll-container'),
+  zoomHeader: document.getElementById('zoom-header'),
+  searchBanner: document.getElementById('search-banner'),
+  searchBannerText: document.getElementById('search-banner-text'),
+  searchBannerClear: document.getElementById('search-banner-clear'),
+  treeRoot: document.getElementById('tree-root'),
+  emptyState: document.getElementById('empty-state'),
+  emptyStateMsg: document.getElementById('empty-state-msg'),
+  addRootItemBtn: document.getElementById('add-root-item-btn'),
+
+  mobileToolbar: document.getElementById('mobile-toolbar'),
+
+  nodeMenu: document.getElementById('node-menu'),
+  menuStarLabel: document.getElementById('menu-star-label'),
+  menuCompleteLabel: document.getElementById('menu-complete-label'),
+
+  paletteDialog: document.getElementById('palette-dialog'),
+  paletteInput: document.getElementById('palette-input'),
+  paletteResults: document.getElementById('palette-results'),
+
+  ioDialog: document.getElementById('io-dialog'),
+  exportJsonBtn: document.getElementById('export-json-btn'),
+  exportOpmlBtn: document.getElementById('export-opml-btn'),
+  exportMdBtn: document.getElementById('export-md-btn'),
+  importFileInput: document.getElementById('import-file-input'),
+  loadDemoBtn: document.getElementById('load-demo-btn'),
+  clearCompletedBtn: document.getElementById('clear-completed-btn'),
+
+  syncDialog: document.getElementById('sync-dialog'),
+  syncTokenInput: document.getElementById('sync-token-input'),
+  syncGistInput: document.getElementById('sync-gist-input'),
+  syncAutoInput: document.getElementById('sync-auto-input'),
+  syncStatusMsg: document.getElementById('sync-status-msg'),
+  syncSaveBtn: document.getElementById('sync-save-btn'),
+  syncPushBtn: document.getElementById('sync-push-btn'),
+  syncPullBtn: document.getElementById('sync-pull-btn'),
+  syncDisconnectBtn: document.getElementById('sync-disconnect-btn'),
+
+  shortcutsDialog: document.getElementById('shortcuts-dialog'),
+  toastContainer: document.getElementById('toast-container'),
+};
+
+// ==========================================================================
+// App Runtime State
+// ==========================================================================
+
+let searchQuery = '';
+let activeNodeId = null; // Currently focused node ID
+let menuNodeId = null;
+let dragSourceId = null;
+let dragDropTarget = null; // { nodeId, zone: 'before' | 'after' | 'inside' }
+let saveTimer = null;
+let syncTimer = null;
+let sidebarRefreshTimer = null;
+let paletteIndex = 0;
+let paletteItems = [];
+let pendingFocus = null; // { nodeId, field: 'text' | 'note', caret?: number | 'end' }
+
+const systemDarkMq = window.matchMedia('(prefers-color-scheme: dark)');
+
+// ==========================================================================
+// Helpers
+// ==========================================================================
+
+function showToast(message, type = 'info') {
+  const toast = document.createElement('div');
+  toast.className = `toast${type === 'error' ? ' is-error' : ''}`;
+  toast.textContent = message;
+  el.toastContainer.appendChild(toast);
+  requestAnimationFrame(() => toast.classList.add('is-visible'));
+  setTimeout(() => {
+    toast.classList.remove('is-visible');
+    setTimeout(() => toast.remove(), 220);
+  }, 2600);
+}
+
+function autoResizeTextarea(ta) {
+  if (!ta) return;
+  ta.style.height = 'auto';
+  ta.style.height = `${Math.max(ta.scrollHeight, 20)}px`;
+}
+
+function isCaretOnFirstLine(ta) {
+  const pos = ta.selectionStart ?? 0;
+  if (pos === 0) return true;
+  return !ta.value.slice(0, pos).includes('\n');
+}
+
+function isCaretOnLastLine(ta) {
+  const pos = ta.selectionEnd ?? ta.value.length;
+  if (pos === ta.value.length) return true;
+  return !ta.value.slice(pos).includes('\n');
+}
+
+function isMobileViewport() {
+  return window.matchMedia('(max-width: 768px)').matches;
+}
+
+function formatRelativeTime(timestamp) {
+  if (!timestamp) return '';
+  const diff = Math.round((Date.now() - timestamp) / 1000);
+  if (diff < 10) return 'just now';
+  if (diff < 60) return `${diff}s ago`;
+  const mins = Math.round(diff / 60);
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.round(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  return new Date(timestamp).toLocaleDateString();
+}
+
+function dateStamp() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function createCaretIcon() {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('width', '12');
+  svg.setAttribute('height', '12');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'currentColor');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', 'M7 10l5 5 5-5z');
+  svg.appendChild(path);
+  return svg;
+}
+
+function createSmallIcon(pathD) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('width', '13');
+  svg.setAttribute('height', '13');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  p.setAttribute('d', pathD);
+  svg.appendChild(p);
+  return svg;
+}
+
+// ==========================================================================
+// Theme & Sidebar State
+// ==========================================================================
+
+function applyTheme() {
+  const pref = store.state.settings.theme || 'system';
+  const effective = pref === 'system' ? (systemDarkMq.matches ? 'dark' : 'light') : pref;
+  document.documentElement.setAttribute('data-theme', effective);
+  el.themeLabel.textContent = pref === 'system' ? 'System' : pref === 'dark' ? 'Dark' : 'Light';
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', effective === 'dark' ? '#141518' : '#3B63D6');
+}
+
+function cycleTheme() {
+  const order = ['system', 'light', 'dark'];
+  const current = store.state.settings.theme || 'system';
+  const next = order[(order.indexOf(current) + 1) % order.length];
+  store.updateSettings({ theme: next }, true);
+  applyTheme();
+  showToast(`Theme: ${next}`);
+}
+
+function applySidebarVisibility() {
+  const open = isMobileViewport() ? false : store.state.settings.sidebarOpen !== false;
+  el.app.classList.toggle('sidebar-collapsed', !open);
+  el.sidebarBackdrop.hidden = true;
+}
+
+function toggleSidebar(forceOpen) {
+  const isCollapsed = el.app.classList.contains('sidebar-collapsed');
+  const shouldOpen = typeof forceOpen === 'boolean' ? forceOpen : isCollapsed;
+  el.app.classList.toggle('sidebar-collapsed', !shouldOpen);
+  if (isMobileViewport()) {
+    el.sidebarBackdrop.hidden = !shouldOpen;
+  } else {
+    el.sidebarBackdrop.hidden = true;
+    store.updateSettings({ sidebarOpen: shouldOpen }, true);
+  }
+}
+
+// ==========================================================================
+// Store Initialization & Auto-Save / Auto-Sync
+// ==========================================================================
+
+const store = new OutlineStore((meta) => {
+  scheduleSave();
+
+  if (meta.partial) {
+    // Avoid rebuilding the whole tree while actively typing
+    clearTimeout(sidebarRefreshTimer);
+    sidebarRefreshTimer = setTimeout(() => {
+      renderSidebar();
+      if (meta.nodeId === store.state.zoomId) {
+        renderBreadcrumbs();
+      }
+      updateUndoRedoButtons();
+    }, 260);
+    if (!meta.skipSync) scheduleAutoSync();
+    return;
+  }
+
+  renderAll();
+  if (!meta.skipSync) scheduleAutoSync();
+});
+
+function scheduleSave() {
+  el.saveStatus.textContent = 'Saving…';
+  el.saveStatus.className = 'save-status is-dirty';
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    const res = store.save();
+    if (res.ok) {
+      el.saveStatus.textContent = 'Saved';
+      el.saveStatus.className = 'save-status';
+      el.saveStatus.title = 'All changes saved locally';
+    } else {
+      el.saveStatus.textContent = 'Save failed';
+      el.saveStatus.className = 'save-status is-error';
+      el.saveStatus.title = res.error;
+      showToast(`Could not save locally: ${res.error}`, 'error');
+    }
+  }, 220);
+}
+
+function scheduleAutoSync() {
+  const token = getSavedToken();
+  const { gistId, gistAutoSync } = store.state.settings;
+  if (!token || !gistId || !gistAutoSync) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => {
+    performPush({ silent: true });
+  }, 4000);
+}
+
+// ==========================================================================
+// Search Filtering Logic
+// ==========================================================================
+
+function computeSearchMatches() {
+  const q = searchQuery.trim().toLowerCase();
+  if (!q) return null;
+
+  const directHits = new Set();
+  const visibleIds = new Set();
+
+  const matchesNode = (node) =>
+    node.text.toLowerCase().includes(q) || node.note.toLowerCase().includes(q);
+
+  const zoomId = store.state.zoomId;
+  const walk = (id) => {
+    const node = store.getNode(id);
+    if (!node) return false;
+    let hasDescendantHit = false;
+    for (const cid of node.children) {
+      if (walk(cid)) hasDescendantHit = true;
+    }
+    const selfHit = id !== zoomId && matchesNode(node);
+    if (selfHit) directHits.add(id);
+    if (selfHit || hasDescendantHit) {
+      visibleIds.add(id);
+      return true;
+    }
+    return false;
+  };
+
+  walk(zoomId);
+  return { query: q, directHits, visibleIds };
+}
+
+function setSearchQuery(value, { focusInput = false } = {}) {
+  searchQuery = value;
+  if (el.searchInput.value !== value) el.searchInput.value = value;
+  el.searchClearBtn.hidden = !value;
+  renderTree();
+  renderSidebar();
+  if (focusInput) {
+    el.searchInput.focus();
+    el.searchInput.select();
+  }
+}
+
+// ==========================================================================
+// Rendering
+// ==========================================================================
+
+function updateUndoRedoButtons() {
+  el.undoBtn.disabled = !store.canUndo();
+  el.redoBtn.disabled = !store.canRedo();
+}
+
+function updateSyncUI() {
+  const connected = Boolean(getSavedToken() && store.state.settings.gistId);
+  el.syncBadge.hidden = !connected;
+  el.syncQuickBtn.hidden = !connected;
+}
+
+function renderAll() {
+  applyTheme();
+  renderBreadcrumbs();
+  renderZoomHeader();
+  renderTree();
+  renderSidebar();
+  updateUndoRedoButtons();
+  updateSyncUI();
+}
+
+function renderBreadcrumbs() {
+  const crumbs = store.getBreadcrumbs();
+  el.breadcrumbs.textContent = '';
+
+  crumbs.forEach((node, idx) => {
+    if (idx > 0) {
+      const sep = document.createElement('span');
+      sep.className = 'crumb-sep';
+      sep.setAttribute('aria-hidden', 'true');
+      sep.textContent = '›';
+      el.breadcrumbs.appendChild(sep);
+    }
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `crumb-btn${idx === crumbs.length - 1 ? ' is-current' : ''}`;
+    const label = plainPreview(node.text) || (idx === 0 ? 'Home' : 'Untitled');
+    btn.textContent = label;
+    btn.title = label;
+    btn.addEventListener('click', () => {
+      store.setZoom(node.id);
+    });
+    el.breadcrumbs.appendChild(btn);
+  });
+}
+
+function renderZoomHeader() {
+  const zoomNode = store.getZoomNode();
+  const isRoot = zoomNode.id === store.state.rootId;
+  el.zoomHeader.textContent = '';
+
+  const titleRow = document.createElement('div');
+  titleRow.className = 'zoom-title-row';
+
+  const titleInput = document.createElement('textarea');
+  titleInput.className = 'zoom-title-input';
+  titleInput.rows = 1;
+  titleInput.value = zoomNode.text;
+  titleInput.placeholder = isRoot ? 'Home' : 'Untitled bullet';
+  titleInput.setAttribute('aria-label', 'Page title');
+  titleInput.addEventListener('input', () => {
+    store.updateText(zoomNode.id, titleInput.value.replace(/\n/g, ' '));
+    if (titleInput.value.includes('\n')) {
+      titleInput.value = titleInput.value.replace(/\n/g, ' ');
+    }
+    autoResizeTextarea(titleInput);
+  });
+  titleInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const firstId = zoomNode.children[0];
+      if (firstId) {
+        focusNodeField(firstId, 'text', 0);
+      } else {
+        const created = store.insertChild(zoomNode.id, 0, '');
+        if (created) pendingFocus = { nodeId: created.id, field: 'text', caret: 0 };
+      }
+    } else if (e.key === 'ArrowDown') {
+      const visible = getRenderedNodeOrder();
+      if (visible.length) {
+        e.preventDefault();
+        focusNodeField(visible[0], 'text', 0);
+      }
+    }
+  });
+  titleRow.appendChild(titleInput);
+
+  if (!isRoot) {
+    const starBtn = document.createElement('button');
+    starBtn.type = 'button';
+    starBtn.className = `zoom-star-btn${zoomNode.starred ? ' is-starred' : ''}`;
+    starBtn.textContent = zoomNode.starred ? '★' : '☆';
+    starBtn.title = zoomNode.starred ? 'Unstar' : 'Star';
+    starBtn.setAttribute('aria-label', zoomNode.starred ? 'Unstar item' : 'Star item');
+    starBtn.addEventListener('click', () => store.toggleStar(zoomNode.id));
+    titleRow.appendChild(starBtn);
+  }
+
+  el.zoomHeader.appendChild(titleRow);
+
+  if (!isRoot || zoomNode.note) {
+    const noteInput = document.createElement('textarea');
+    noteInput.className = 'zoom-note-input';
+    noteInput.rows = 1;
+    noteInput.value = zoomNode.note;
+    noteInput.placeholder = 'Add a note…';
+    noteInput.setAttribute('aria-label', 'Page note');
+    noteInput.addEventListener('input', () => {
+      store.updateNote(zoomNode.id, noteInput.value);
+      autoResizeTextarea(noteInput);
+    });
+    el.zoomHeader.appendChild(noteInput);
+    requestAnimationFrame(() => autoResizeTextarea(noteInput));
+  }
+
+  requestAnimationFrame(() => autoResizeTextarea(titleInput));
+}
+
+function renderSidebar() {
+  const zoomId = store.state.zoomId;
+  const stats = store.getStats();
+  el.navHomeBtn.classList.toggle('active', zoomId === store.state.rootId && !searchQuery);
+  el.homeCount.textContent = stats.total ? String(stats.total) : '';
+
+  const hideCompleted = store.state.settings.hideCompleted;
+  el.toggleCompletedLabel.textContent = hideCompleted ? 'Show completed' : 'Hide completed';
+
+  el.sidebarStats.textContent = `${stats.total} bullet${stats.total === 1 ? '' : 's'} · ${stats.completed} done`;
+
+  // Starred list
+  const starred = store.getStarredNodes();
+  el.starredList.textContent = '';
+  el.starredEmpty.hidden = starred.length > 0;
+  for (const node of starred) {
+    const li = document.createElement('li');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `nav-item${zoomId === node.id ? ' active' : ''}`;
+    const dot = document.createElement('span');
+    dot.className = 'sidebar-star-dot';
+    dot.textContent = '★';
+    const text = document.createElement('span');
+    text.className = 'nav-item-text';
+    text.textContent = plainPreview(node.text) || 'Untitled';
+    btn.append(dot, text);
+    btn.addEventListener('click', () => {
+      if (isMobileViewport()) toggleSidebar(false);
+      store.setZoom(node.id);
+    });
+    li.appendChild(btn);
+    el.starredList.appendChild(li);
+  }
+
+  // Tags list
+  const tags = store.getTags();
+  el.tagsList.textContent = '';
+  el.tagsEmpty.hidden = tags.length > 0;
+  const activeLower = searchQuery.trim().toLowerCase();
+  for (const { tag, count } of tags) {
+    const li = document.createElement('li');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `nav-item${activeLower === tag ? ' active' : ''}`;
+    const hash = document.createElement('span');
+    hash.className = 'sidebar-tag-hash';
+    hash.textContent = '#';
+    const text = document.createElement('span');
+    text.className = 'nav-item-text';
+    text.textContent = tag.slice(1);
+    const countEl = document.createElement('span');
+    countEl.className = 'nav-count';
+    countEl.textContent = String(count);
+    btn.append(hash, text, countEl);
+    btn.addEventListener('click', () => {
+      if (isMobileViewport()) toggleSidebar(false);
+      setSearchQuery(activeLower === tag ? '' : tag);
+    });
+    li.appendChild(btn);
+    el.tagsList.appendChild(li);
+  }
+}
+
+function renderTree() {
+  const zoomNode = store.getZoomNode();
+  const hideCompleted = store.state.settings.hideCompleted;
+  const search = computeSearchMatches();
+
+  el.treeRoot.textContent = '';
+
+  if (search) {
+    const hitCount = search.directHits.size;
+    el.searchCount.textContent = String(hitCount);
+    el.searchCount.hidden = false;
+    el.searchBanner.hidden = false;
+    el.searchBannerText.textContent = `Showing ${hitCount} match${hitCount === 1 ? '' : 'es'} for “${searchQuery.trim()}”`;
+  } else {
+    el.searchCount.hidden = true;
+    el.searchBanner.hidden = true;
+  }
+
+  const fragment = document.createDocumentFragment();
+  let renderedCount = 0;
+
+  for (const childId of zoomNode.children) {
+    const li = buildNodeElement(childId, hideCompleted, search);
+    if (li) {
+      fragment.appendChild(li);
+      renderedCount += 1;
+    }
+  }
+
+  el.treeRoot.appendChild(fragment);
+
+  if (renderedCount === 0) {
+    el.emptyState.hidden = false;
+    if (search) {
+      el.emptyStateMsg.textContent = `No bullets match “${searchQuery.trim()}”.`;
+    } else if (hideCompleted && zoomNode.children.length > 0) {
+      el.emptyStateMsg.textContent = 'All items here are completed and hidden.';
+    } else {
+      el.emptyStateMsg.textContent = 'Empty canvas — click “Add bullet” to start capturing thoughts.';
+    }
+  } else {
+    el.emptyState.hidden = true;
+  }
+
+  // Apply pending focus after full render
+  if (pendingFocus) {
+    const target = pendingFocus;
+    pendingFocus = null;
+    requestAnimationFrame(() => {
+      focusNodeField(target.nodeId, target.field, target.caret);
+    });
+  }
+}
+
+function buildNodeElement(nodeId, hideCompleted, search) {
+  const node = store.getNode(nodeId);
+  if (!node) return null;
+
+  if (search && !search.visibleIds.has(nodeId)) return null;
+  if (!search && hideCompleted && node.completed) return null;
+
+  const hasChildren = node.children.length > 0;
+  const isCollapsed = search ? false : node.collapsed;
+
+  const li = document.createElement('li');
+  li.className = 'node-item';
+  li.dataset.nodeId = nodeId;
+  li.setAttribute('role', 'treeitem');
+  if (hasChildren) li.setAttribute('aria-expanded', String(!isCollapsed));
+
+  const row = document.createElement('div');
+  row.className = 'node-row';
+  if (node.completed) row.classList.add('is-completed');
+  if (search?.directHits.has(nodeId)) row.classList.add('is-search-match');
+
+  // --- Controls (Toggle Caret + Draggable Zoom Bullet) ---
+  const controls = document.createElement('div');
+  controls.className = 'node-controls';
+
+  const toggleBtn = document.createElement('button');
+  toggleBtn.type = 'button';
+  toggleBtn.className = `toggle-btn${hasChildren ? '' : ' is-empty'}${isCollapsed ? ' is-collapsed' : ''}`;
+  toggleBtn.tabIndex = -1;
+  toggleBtn.setAttribute('aria-label', isCollapsed ? 'Expand' : 'Collapse');
+  toggleBtn.appendChild(createCaretIcon());
+  toggleBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    store.toggleCollapse(nodeId);
+  });
+
+  const bulletBtn = document.createElement('button');
+  bulletBtn.type = 'button';
+  bulletBtn.draggable = true;
+  bulletBtn.tabIndex = -1;
+  bulletBtn.className = `bullet-btn${hasChildren ? ' has-children' : ''}${isCollapsed ? ' is-collapsed' : ''}${node.starred ? ' is-starred' : ''}`;
+  bulletBtn.title = 'Click to zoom · Drag to reorder';
+  bulletBtn.setAttribute('aria-label', `Zoom into ${plainPreview(node.text) || 'bullet'}`);
+  const dot = document.createElement('span');
+  dot.className = 'bullet-dot';
+  bulletBtn.appendChild(dot);
+
+  bulletBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    store.setZoom(nodeId);
+  });
+
+  bulletBtn.addEventListener('dragstart', (e) => {
+    dragSourceId = nodeId;
+    li.classList.add('is-dragging');
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', nodeId);
+  });
+
+  bulletBtn.addEventListener('dragend', () => {
+    li.classList.remove('is-dragging');
+    clearDropIndicators();
+    dragSourceId = null;
+    dragDropTarget = null;
+  });
+
+  controls.append(toggleBtn, bulletBtn);
+
+  // Row Drop Handlers
+  row.addEventListener('dragover', (e) => {
+    if (!dragSourceId || dragSourceId === nodeId || store.isAncestor(dragSourceId, nodeId)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    const rect = row.getBoundingClientRect();
+    const relY = (e.clientY - rect.top) / Math.max(rect.height, 1);
+    const relX = e.clientX - rect.left;
+
+    let zone = 'after';
+    if (relY < 0.35) {
+      zone = 'before';
+    } else if (relX > 46 || (hasChildren && !isCollapsed && relY > 0.55)) {
+      zone = 'inside';
+    }
+
+    if (dragDropTarget?.nodeId !== nodeId || dragDropTarget?.zone !== zone) {
+      clearDropIndicators();
+      row.classList.add(`drop-${zone}`);
+      dragDropTarget = { nodeId, zone };
+    }
+  });
+
+  row.addEventListener('drop', (e) => {
+    if (!dragSourceId || !dragDropTarget) return;
+    e.preventDefault();
+    const src = dragSourceId;
+    const { nodeId: tgtId, zone } = dragDropTarget;
+    clearDropIndicators();
+    dragSourceId = null;
+    dragDropTarget = null;
+
+    if (src === tgtId || store.isAncestor(src, tgtId)) return;
+
+    if (zone === 'inside') {
+      store.moveNode(src, tgtId, 0);
+    } else {
+      const parent = store.getParent(tgtId);
+      if (!parent) return;
+      const idx = parent.children.indexOf(tgtId);
+      store.moveNode(src, parent.id, zone === 'before' ? idx : idx + 1);
+    }
+  });
+
+  // --- Content Column (Grid-Stacked View + Textarea) ---
+  const content = document.createElement('div');
+  content.className = 'node-content';
+
+  const textStack = document.createElement('div');
+  textStack.className = 'node-text-stack';
+
+  const textView = document.createElement('div');
+  textView.className = `node-text-view${node.text ? '' : ' is-placeholder'}`;
+  if (node.text) {
+    renderRichText(textView, node.text, {
+      query: search?.query || '',
+      onTagClick: (tag) => setSearchQuery(tag),
+    });
+  } else {
+    textView.textContent = ' ';
+  }
+
+  const textInput = document.createElement('textarea');
+  textInput.className = 'node-text-input';
+  textInput.rows = 1;
+  textInput.value = node.text;
+  textInput.dataset.field = 'text';
+  textInput.setAttribute('aria-label', 'Bullet text');
+  textInput.spellcheck = true;
+
+  textView.addEventListener('click', () => {
+    enterTextEdit(row, textInput, 'end');
+  });
+
+  textInput.addEventListener('focus', () => {
+    activeNodeId = nodeId;
+    row.classList.add('is-editing');
+    autoResizeTextarea(textInput);
+    updateMobileToolbar();
+  });
+
+  textInput.addEventListener('blur', () => {
+    row.classList.remove('is-editing');
+    const latest = store.getNode(nodeId);
+    if (latest) {
+      textView.className = `node-text-view${latest.text ? '' : ' is-placeholder'}`;
+      if (latest.text) {
+        renderRichText(textView, latest.text, {
+          query: searchQuery.trim(),
+          onTagClick: (tag) => setSearchQuery(tag),
+        });
+      } else {
+        textView.textContent = ' ';
+      }
+    }
+    setTimeout(updateMobileToolbar, 120);
+  });
+
+  textInput.addEventListener('input', () => {
+    // Strip accidental newlines from paste/Enter
+    if (textInput.value.includes('\n')) {
+      const caret = textInput.selectionStart ?? textInput.value.length;
+      const cleaned = textInput.value.replace(/\r?\n/g, ' ');
+      textInput.value = cleaned;
+      textInput.setSelectionRange(caret, caret);
+    }
+    store.updateText(nodeId, textInput.value);
+    autoResizeTextarea(textInput);
+  });
+
+  textInput.addEventListener('keydown', (e) => handleTextKeydown(e, nodeId, textInput));
+
+  textStack.append(textView, textInput);
+  content.appendChild(textStack);
+
+  // --- Optional Note Stack ---
+  const noteWrap = document.createElement('div');
+  noteWrap.className = 'node-note-wrap';
+  noteWrap.hidden = !node.note;
+
+  const noteStack = document.createElement('div');
+  noteStack.className = 'node-note-stack';
+
+  const noteView = document.createElement('div');
+  noteView.className = 'node-note-view';
+  if (node.note) {
+    renderRichText(noteView, node.note, {
+      query: search?.query || '',
+      onTagClick: (tag) => setSearchQuery(tag),
+    });
+  }
+
+  const noteInput = document.createElement('textarea');
+  noteInput.className = 'node-note-input';
+  noteInput.rows = 1;
+  noteInput.value = node.note;
+  noteInput.placeholder = 'Note…';
+  noteInput.dataset.field = 'note';
+  noteInput.setAttribute('aria-label', 'Bullet note');
+
+  noteView.addEventListener('click', () => {
+    noteWrap.hidden = false;
+    noteWrap.classList.add('is-editing-note');
+    noteInput.focus();
+    autoResizeTextarea(noteInput);
+  });
+
+  noteInput.addEventListener('focus', () => {
+    activeNodeId = nodeId;
+    noteWrap.hidden = false;
+    noteWrap.classList.add('is-editing-note');
+    autoResizeTextarea(noteInput);
+    updateMobileToolbar();
+  });
+
+  noteInput.addEventListener('blur', () => {
+    noteWrap.classList.remove('is-editing-note');
+    const latest = store.getNode(nodeId);
+    if (!latest || !latest.note.trim()) {
+      if (latest && latest.note !== '') store.updateNote(nodeId, '');
+      noteWrap.hidden = true;
+    } else {
+      renderRichText(noteView, latest.note, {
+        query: searchQuery.trim(),
+        onTagClick: (tag) => setSearchQuery(tag),
+      });
+    }
+    setTimeout(updateMobileToolbar, 120);
+  });
+
+  noteInput.addEventListener('input', () => {
+    store.updateNote(nodeId, noteInput.value);
+    autoResizeTextarea(noteInput);
+  });
+
+  noteInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' || (e.key === 'Enter' && (e.metaKey || e.ctrlKey))) {
+      e.preventDefault();
+      focusNodeField(nodeId, 'text', 'end');
+    } else if (e.key === 'Backspace' && noteInput.value === '') {
+      e.preventDefault();
+      store.updateNote(nodeId, '');
+      noteWrap.hidden = true;
+      focusNodeField(nodeId, 'text', 'end');
+    } else if (e.key === 'ArrowUp' && isCaretOnFirstLine(noteInput)) {
+      e.preventDefault();
+      focusNodeField(nodeId, 'text', 'end');
+    }
+  });
+
+  noteStack.append(noteView, noteInput);
+  noteWrap.appendChild(noteStack);
+  content.appendChild(noteWrap);
+
+  // --- Hover Quick Actions ---
+  const actions = document.createElement('div');
+  actions.className = 'node-actions';
+
+  const starBtn = document.createElement('button');
+  starBtn.type = 'button';
+  starBtn.tabIndex = -1;
+  starBtn.className = `row-action-btn${node.starred ? ' is-starred' : ''}`;
+  starBtn.textContent = node.starred ? '★' : '☆';
+  starBtn.title = node.starred ? 'Unstar' : 'Star';
+  starBtn.setAttribute('aria-label', starBtn.title);
+  starBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    store.toggleStar(nodeId);
+  });
+
+  const completeBtn = document.createElement('button');
+  completeBtn.type = 'button';
+  completeBtn.tabIndex = -1;
+  completeBtn.className = `row-action-btn${node.completed ? ' is-completed' : ''}`;
+  completeBtn.title = node.completed ? 'Uncheck (⌘↵)' : 'Complete (⌘↵)';
+  completeBtn.setAttribute('aria-label', completeBtn.title);
+  completeBtn.appendChild(createSmallIcon('M20 6 9 17l-5-5'));
+  completeBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    store.toggleComplete(nodeId);
+  });
+
+  const moreBtn = document.createElement('button');
+  moreBtn.type = 'button';
+  moreBtn.tabIndex = -1;
+  moreBtn.className = 'row-action-btn';
+  moreBtn.textContent = '⋯';
+  moreBtn.title = 'More actions';
+  moreBtn.setAttribute('aria-label', 'More actions');
+  moreBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    openNodeMenu(nodeId, moreBtn);
+  });
+
+  actions.append(starBtn, completeBtn, moreBtn);
+
+  row.append(controls, content, actions);
+  li.appendChild(row);
+
+  // --- Children Sublist ---
+  if (hasChildren && !isCollapsed) {
+    const childList = document.createElement('ul');
+    childList.className = 'node-list node-children';
+    childList.setAttribute('role', 'group');
+    let childRendered = 0;
+    for (const cid of node.children) {
+      const childLi = buildNodeElement(cid, hideCompleted, search);
+      if (childLi) {
+        childList.appendChild(childLi);
+        childRendered += 1;
+      }
+    }
+    if (childRendered > 0) {
+      li.appendChild(childList);
+    }
+  }
+
+  return li;
+}
+
+function clearDropIndicators() {
+  for (const node of el.treeRoot.querySelectorAll('.drop-before, .drop-after, .drop-inside')) {
+    node.classList.remove('drop-before', 'drop-after', 'drop-inside');
+  }
+}
+
+function enterTextEdit(row, input, caret = 'end') {
+  row.classList.add('is-editing');
+  input.focus();
+  autoResizeTextarea(input);
+  const pos = caret === 'end' ? input.value.length : Math.max(0, Math.min(caret, input.value.length));
+  input.setSelectionRange(pos, pos);
+}
+
+function focusNodeField(nodeId, field = 'text', caret = 'end') {
+  const selector = `li[data-node-id="${CSS.escape(nodeId)}"] > .node-row`;
+  const row = el.treeRoot.querySelector(selector);
+  if (!row) return false;
+
+  if (field === 'note') {
+    const noteWrap = row.querySelector('.node-note-wrap');
+    const noteInput = row.querySelector('.node-note-input');
+    if (noteWrap && noteInput) {
+      noteWrap.hidden = false;
+      noteWrap.classList.add('is-editing-note');
+      noteInput.focus();
+      autoResizeTextarea(noteInput);
+      const pos = caret === 'end' ? noteInput.value.length : Math.max(0, Math.min(caret, noteInput.value.length));
+      noteInput.setSelectionRange(pos, pos);
+      return true;
+    }
+  }
+
+  const input = row.querySelector('.node-text-input');
+  if (!input) return false;
+  enterTextEdit(row, input, caret);
+  return true;
+}
+
+function getRenderedNodeOrder() {
+  return Array.from(el.treeRoot.querySelectorAll('li[data-node-id]')).map((li) => li.dataset.nodeId);
+}
+
+// ==========================================================================
+// Keyboard Editing Engine
+// ==========================================================================
+
+function handleTextKeydown(e, nodeId, input) {
+  const mod = e.metaKey || e.ctrlKey;
+
+  // Enter: split bullet (Shift+Enter -> add/edit note, Cmd/Ctrl+Enter -> complete)
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    if (mod) {
+      store.toggleComplete(nodeId);
+      pendingFocus = { nodeId, field: 'text', caret: input.selectionStart ?? 'end' };
+      return;
+    }
+    if (e.shiftKey) {
+      focusNodeField(nodeId, 'note', 'end');
+      return;
+    }
+    const caret = input.selectionStart ?? input.value.length;
+    const newId = store.splitNode(nodeId, caret);
+    if (newId) {
+      pendingFocus = { nodeId: newId, field: 'text', caret: 0 };
+    }
+    return;
+  }
+
+  // Tab / Shift+Tab: indent / outdent
+  if (e.key === 'Tab') {
+    e.preventDefault();
+    const caret = input.selectionStart ?? 0;
+    const changed = e.shiftKey ? store.outdent(nodeId) : store.indent(nodeId);
+    if (changed) {
+      pendingFocus = { nodeId, field: 'text', caret };
+    }
+    return;
+  }
+
+  // Backspace: delete empty or merge with previous
+  if (e.key === 'Backspace' && input.selectionStart === 0 && input.selectionEnd === 0) {
+    const order = getRenderedNodeOrder();
+    const idx = order.indexOf(nodeId);
+    const prevId = idx > 0 ? order[idx - 1] : null;
+    const nextId = idx >= 0 && idx < order.length - 1 ? order[idx + 1] : null;
+    const node = store.getNode(nodeId);
+    if (!node) return;
+
+    if (node.text === '' && node.children.length === 0) {
+      e.preventDefault();
+      store.deleteSubtree(nodeId);
+      if (prevId) {
+        pendingFocus = { nodeId: prevId, field: 'text', caret: 'end' };
+      } else if (nextId) {
+        pendingFocus = { nodeId: nextId, field: 'text', caret: 0 };
+      }
+      return;
+    }
+
+    if (prevId) {
+      const merged = store.mergeWithPrevious(nodeId, prevId);
+      if (merged) {
+        e.preventDefault();
+        pendingFocus = { nodeId: merged.focusId, field: 'text', caret: merged.caret };
+      }
+    }
+    return;
+  }
+
+  // Alt+Shift+ArrowUp / ArrowDown: reorder sibling
+  if (e.altKey && e.shiftKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+    e.preventDefault();
+    const caret = input.selectionStart ?? 0;
+    const moved = store.moveSibling(nodeId, e.key === 'ArrowUp' ? -1 : 1);
+    if (moved) pendingFocus = { nodeId, field: 'text', caret };
+    return;
+  }
+
+  // ArrowUp / ArrowDown: move between bullets cleanly
+  if (e.key === 'ArrowUp' && !e.altKey && !mod && isCaretOnFirstLine(input)) {
+    const order = getRenderedNodeOrder();
+    const idx = order.indexOf(nodeId);
+    if (idx > 0) {
+      e.preventDefault();
+      focusNodeField(order[idx - 1], 'text', 'end');
+    } else {
+      const titleInput = el.zoomHeader.querySelector('.zoom-title-input');
+      if (titleInput) {
+        e.preventDefault();
+        titleInput.focus();
+      }
+    }
+    return;
+  }
+
+  if (e.key === 'ArrowDown' && !e.altKey && !mod && isCaretOnLastLine(input)) {
+    const order = getRenderedNodeOrder();
+    const idx = order.indexOf(nodeId);
+    if (idx !== -1 && idx < order.length - 1) {
+      e.preventDefault();
+      focusNodeField(order[idx + 1], 'text', 0);
+    }
+    return;
+  }
+
+  // Cmd/Ctrl + ] -> Zoom in
+  if (mod && e.key === ']') {
+    e.preventDefault();
+    store.setZoom(nodeId);
+    return;
+  }
+
+  // Cmd/Ctrl + [ -> Zoom out
+  if (mod && e.key === '[') {
+    e.preventDefault();
+    const parent = store.getParent(store.state.zoomId);
+    if (parent) store.setZoom(parent.id);
+    return;
+  }
+
+  // Cmd/Ctrl + . -> Toggle collapse
+  if (mod && e.key === '.') {
+    e.preventDefault();
+    const node = store.getNode(nodeId);
+    if (node && node.children.length > 0) {
+      store.toggleCollapse(nodeId);
+      pendingFocus = { nodeId, field: 'text', caret: input.selectionStart ?? 0 };
+    }
+    return;
+  }
+
+  // Escape -> blur
+  if (e.key === 'Escape') {
+    input.blur();
+  }
+}
+
+// ==========================================================================
+// Context Menu Popover
+// ==========================================================================
+
+function openNodeMenu(nodeId, anchorBtn) {
+  const node = store.getNode(nodeId);
+  if (!node) return;
+  closeNodeMenu();
+  menuNodeId = nodeId;
+  el.menuStarLabel.textContent = node.starred ? 'Unstar item' : 'Star item';
+  el.menuCompleteLabel.textContent = node.completed ? 'Uncheck item' : 'Mark complete';
+
+  const row = anchorBtn.closest('.node-row');
+  if (row) row.classList.add('menu-open');
+
+  el.nodeMenu.hidden = false;
+  const rect = anchorBtn.getBoundingClientRect();
+  const menuW = 210;
+  const menuH = el.nodeMenu.offsetHeight || 260;
+  let left = Math.min(rect.right - menuW, window.innerWidth - menuW - 10);
+  left = Math.max(10, left);
+  let top = rect.bottom + 4;
+  if (top + menuH > window.innerHeight - 10) {
+    top = Math.max(10, rect.top - menuH - 4);
+  }
+  el.nodeMenu.style.left = `${left}px`;
+  el.nodeMenu.style.top = `${top}px`;
+}
+
+function closeNodeMenu() {
+  el.nodeMenu.hidden = true;
+  menuNodeId = null;
+  for (const r of document.querySelectorAll('.node-row.menu-open')) {
+    r.classList.remove('menu-open');
+  }
+}
+
+el.nodeMenu.addEventListener('click', async (e) => {
+  const btn = e.target.closest('button[data-menu]');
+  if (!btn || !menuNodeId) return;
+  const action = btn.dataset.menu;
+  const id = menuNodeId;
+  closeNodeMenu();
+
+  switch (action) {
+    case 'zoom':
+      store.setZoom(id);
+      break;
+    case 'star':
+      store.toggleStar(id);
+      break;
+    case 'note':
+      focusNodeField(id, 'note', 'end');
+      break;
+    case 'complete':
+      store.toggleComplete(id);
+      break;
+    case 'duplicate': {
+      const dupId = store.duplicateSubtree(id);
+      if (dupId) pendingFocus = { nodeId: dupId, field: 'text', caret: 'end' };
+      break;
+    }
+    case 'copy-md': {
+      const md = copySubtreeMarkdown(id);
+      try {
+        await navigator.clipboard.writeText(md);
+        showToast('Copied Markdown to clipboard');
+      } catch {
+        showToast('Could not access clipboard', 'error');
+      }
+      break;
+    }
+    case 'delete':
+      store.deleteSubtree(id);
+      showToast('Deleted item (⌘Z to undo)');
+      break;
+  }
+});
+
+function copySubtreeMarkdown(rootId) {
+  const walk = (id, depth) => {
+    const n = store.getNode(id);
+    if (!n) return '';
+    const pad = '  '.repeat(depth);
+    let out = `${pad}${n.completed ? '- [x] ' : '- '}${n.text}\n`;
+    if (n.note) {
+      for (const line of n.note.split('\n')) out += `${pad}  > ${line}\n`;
+    }
+    for (const cid of n.children) out += walk(cid, depth + 1);
+    return out;
+  };
+  return walk(rootId, 0);
+}
+
+// ==========================================================================
+// Command Palette (Cmd/Ctrl + K)
+// ==========================================================================
+
+function openPalette() {
+  el.paletteInput.value = '';
+  paletteIndex = 0;
+  renderPaletteResults();
+  if (!el.paletteDialog.open) el.paletteDialog.showModal();
+  el.paletteInput.focus();
+}
+
+function getPaletteCommands() {
+  return [
+    {
+      group: 'Actions',
+      title: 'Go to Home',
+      sub: 'Zoom back to root',
+      run: () => store.setZoom(store.state.rootId),
+    },
+    {
+      group: 'Actions',
+      title: `Switch theme (current: ${store.state.settings.theme})`,
+      sub: 'Cycle System / Light / Dark',
+      run: () => cycleTheme(),
+    },
+    {
+      group: 'Actions',
+      title: store.state.settings.hideCompleted ? 'Show completed items' : 'Hide completed items',
+      sub: 'Toggle visibility of checked bullets',
+      run: () => store.updateSettings({ hideCompleted: !store.state.settings.hideCompleted }),
+    },
+    {
+      group: 'Actions',
+      title: 'Expand all under current view',
+      sub: 'Open every nested bullet',
+      run: () => store.setAllCollapsedUnder(store.state.zoomId, false),
+    },
+    {
+      group: 'Actions',
+      title: 'Collapse all under current view',
+      sub: 'Fold every nested bullet',
+      run: () => store.setAllCollapsedUnder(store.state.zoomId, true),
+    },
+    {
+      group: 'Actions',
+      title: 'Import / Export (JSON, OPML, Markdown)',
+      sub: 'Backup or migrate from Workflowy',
+      run: () => openDialog(el.ioDialog),
+    },
+    {
+      group: 'Actions',
+      title: 'GitHub Gist Sync settings',
+      sub: 'Sync across devices with a private Gist',
+      run: () => openSyncDialog(),
+    },
+    {
+      group: 'Actions',
+      title: 'Keyboard shortcuts',
+      sub: 'View all hotkeys',
+      run: () => openDialog(el.shortcutsDialog),
+    },
+  ];
+}
+
+function renderPaletteResults() {
+  const q = el.paletteInput.value.trim().toLowerCase();
+  el.paletteResults.textContent = '';
+  paletteItems = [];
+
+  // Matching nodes across entire outline
+  const matchingNodes = [];
+  for (const node of Object.values(store.state.nodes)) {
+    if (node.id === store.state.rootId) continue;
+    if (!q && !node.starred) continue;
+    const text = plainPreview(node.text) || 'Untitled';
+    const hay = `${node.text} ${node.note}`.toLowerCase();
+    if (!q || hay.includes(q)) {
+      matchingNodes.push({
+        group: q ? 'Jump to bullet' : 'Starred',
+        title: text,
+        sub: store
+          .getBreadcrumbs(node.id)
+          .slice(0, -1)
+          .map((b) => plainPreview(b.text) || 'Home')
+          .join(' › '),
+        run: () => {
+          setSearchQuery('');
+          store.setZoom(node.id);
+        },
+      });
+    }
+  }
+
+  const commands = getPaletteCommands().filter((c) => {
+    if (!q) return true;
+    return `${c.title} ${c.sub}`.toLowerCase().includes(q);
+  });
+
+  const combined = [...matchingNodes.slice(0, 12), ...commands];
+  paletteItems = combined;
+  if (paletteIndex >= combined.length) paletteIndex = 0;
+
+  if (!combined.length) {
+    const empty = document.createElement('li');
+    empty.className = 'palette-empty';
+    empty.textContent = 'No matching bullets or commands.';
+    el.paletteResults.appendChild(empty);
+    return;
+  }
+
+  let lastGroup = '';
+  combined.forEach((item, idx) => {
+    if (item.group !== lastGroup) {
+      lastGroup = item.group;
+      const g = document.createElement('li');
+      g.className = 'palette-group-label';
+      g.textContent = item.group;
+      el.paletteResults.appendChild(g);
+    }
+    const li = document.createElement('li');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `palette-item${idx === paletteIndex ? ' is-selected' : ''}`;
+    btn.setAttribute('role', 'option');
+    btn.setAttribute('aria-selected', String(idx === paletteIndex));
+
+    const main = document.createElement('div');
+    main.className = 'palette-item-main';
+    const title = document.createElement('div');
+    title.className = 'palette-item-title';
+    title.textContent = item.title;
+    main.appendChild(title);
+    if (item.sub) {
+      const sub = document.createElement('div');
+      sub.className = 'palette-item-sub';
+      sub.textContent = item.sub;
+      main.appendChild(sub);
+    }
+    btn.appendChild(main);
+    btn.addEventListener('click', () => {
+      el.paletteDialog.close();
+      item.run();
+    });
+    btn.addEventListener('mouseenter', () => {
+      paletteIndex = idx;
+      highlightPaletteIndex();
+    });
+    li.appendChild(btn);
+    el.paletteResults.appendChild(li);
+  });
+}
+
+function highlightPaletteIndex() {
+  const btns = el.paletteResults.querySelectorAll('.palette-item');
+  btns.forEach((b, i) => {
+    const active = i === paletteIndex;
+    b.classList.toggle('is-selected', active);
+    b.setAttribute('aria-selected', String(active));
+    if (active) b.scrollIntoView({ block: 'nearest' });
+  });
+}
+
+el.paletteInput.addEventListener('input', () => {
+  paletteIndex = 0;
+  renderPaletteResults();
+});
+
+el.paletteInput.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    if (paletteItems.length) {
+      paletteIndex = (paletteIndex + 1) % paletteItems.length;
+      highlightPaletteIndex();
+    }
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    if (paletteItems.length) {
+      paletteIndex = (paletteIndex - 1 + paletteItems.length) % paletteItems.length;
+      highlightPaletteIndex();
+    }
+  } else if (e.key === 'Enter') {
+    e.preventDefault();
+    const chosen = paletteItems[paletteIndex];
+    if (chosen) {
+      el.paletteDialog.close();
+      chosen.run();
+    }
+  }
+});
+
+// ==========================================================================
+// Native Dialog Helpers (with backdrop light-dismiss)
+// ==========================================================================
+
+function openDialog(dialog) {
+  if (!dialog.open) dialog.showModal();
+}
+
+for (const dialog of document.querySelectorAll('dialog')) {
+  dialog.addEventListener('click', (e) => {
+    if (e.target === dialog) dialog.close();
+  });
+}
+
+for (const btn of document.querySelectorAll('[data-close-dialog]')) {
+  btn.addEventListener('click', () => {
+    const target = document.getElementById(btn.dataset.closeDialog);
+    if (target) target.close();
+  });
+}
+
+// ==========================================================================
+// Import / Export Handlers
+// ==========================================================================
+
+el.exportJsonBtn.addEventListener('click', () => {
+  triggerDownload(`flowtree-backup-${dateStamp()}.json`, exportJSON(store.state), 'application/json');
+  showToast('Exported JSON backup');
+});
+
+el.exportOpmlBtn.addEventListener('click', () => {
+  triggerDownload(`flowtree-outline-${dateStamp()}.opml`, exportOPML(store.state), 'text/xml');
+  showToast('Exported Workflowy-compatible OPML');
+});
+
+el.exportMdBtn.addEventListener('click', () => {
+  triggerDownload(`flowtree-outline-${dateStamp()}.md`, exportMarkdown(store.state), 'text/markdown');
+  showToast('Exported Markdown outline');
+});
+
+el.importFileInput.addEventListener('change', async () => {
+  const file = el.importFileInput.files?.[0];
+  el.importFileInput.value = '';
+  if (!file) return;
+
+  const mode = document.querySelector('input[name="import-mode"]:checked')?.value || 'append';
+  try {
+    const text = await file.text();
+    const parsed = parseImportedContent(file.name, text);
+    if (mode === 'replace' && parsed.format === 'json' && parsed.rawState) {
+      store.replaceAllNodes(parsed.rawState);
+      showToast('Replaced outline from JSON backup');
+    } else if (mode === 'replace') {
+      const fresh = buildDemoState();
+      fresh.nodes = {
+        root: {
+          ...fresh.nodes.root,
+          children: [],
+        },
+      };
+      store.replaceAllNodes(fresh);
+      const count = store.appendForest(store.state.rootId, parsed.forest);
+      showToast(`Imported ${count} items (${parsed.format.toUpperCase()})`);
+    } else {
+      const count = store.appendForest(store.state.zoomId, parsed.forest);
+      showToast(`Imported ${count} items (${parsed.format.toUpperCase()})`);
+    }
+    el.ioDialog.close();
+  } catch (err) {
+    showToast(`Import failed: ${err.message}`, 'error');
+  }
+});
+
+el.loadDemoBtn.addEventListener('click', () => {
+  const ok = window.confirm('Replace your current outline with the FlowTree sample outline? (You can Undo with ⌘Z.)');
+  if (!ok) return;
+  store.replaceAllNodes(buildDemoState());
+  el.ioDialog.close();
+  showToast('Loaded sample outline');
+});
+
+el.clearCompletedBtn.addEventListener('click', () => {
+  const count = store.clearCompleted();
+  showToast(count ? `Removed ${count} completed item${count === 1 ? '' : 's'}` : 'No completed items to remove');
+});
+
+// ==========================================================================
+// GitHub Gist Sync Handlers
+// ==========================================================================
+
+function openSyncDialog() {
+  el.syncTokenInput.value = getSavedToken();
+  el.syncGistInput.value = store.state.settings.gistId || '';
+  el.syncAutoInput.checked = Boolean(store.state.settings.gistAutoSync);
+  if (store.state.settings.lastSyncedAt) {
+    el.syncStatusMsg.textContent = `Last synced ${formatRelativeTime(store.state.settings.lastSyncedAt)}.`;
+    el.syncStatusMsg.className = 'sync-status-msg is-ok';
+  } else {
+    el.syncStatusMsg.textContent = 'Not synced yet.';
+    el.syncStatusMsg.className = 'sync-status-msg muted';
+  }
+  openDialog(el.syncDialog);
+}
+
+function saveSyncFields() {
+  const token = el.syncTokenInput.value.trim();
+  const gistId = el.syncGistInput.value.trim();
+  const gistAutoSync = el.syncAutoInput.checked;
+  setSavedToken(token);
+  store.updateSettings({ gistId, gistAutoSync }, true);
+  updateSyncUI();
+  return { token, gistId, gistAutoSync };
+}
+
+async function performPush({ silent = false } = {}) {
+  const token = el.syncDialog.open ? el.syncTokenInput.value.trim() : getSavedToken();
+  const gistId = el.syncDialog.open ? el.syncGistInput.value.trim() : store.state.settings.gistId;
+  if (!token) {
+    if (!silent) {
+      el.syncStatusMsg.textContent = 'Please enter a GitHub token with gist scope.';
+      el.syncStatusMsg.className = 'sync-status-msg is-error';
+    }
+    return;
+  }
+
+  try {
+    if (!silent) {
+      el.syncStatusMsg.textContent = 'Pushing to GitHub Gist…';
+      el.syncStatusMsg.className = 'sync-status-msg muted';
+      el.syncPushBtn.disabled = true;
+    }
+    const result = await pushToGist({ token, gistId, state: store.state });
+    setSavedToken(token);
+    store.updateSettings({ gistId: result.gistId, lastSyncedAt: result.syncedAt }, true);
+    if (el.syncDialog.open) {
+      el.syncGistInput.value = result.gistId;
+      el.syncStatusMsg.textContent = result.created
+        ? `Created private Gist (${result.gistId}) and pushed!`
+        : `Pushed just now.`;
+      el.syncStatusMsg.className = 'sync-status-msg is-ok';
+    }
+    updateSyncUI();
+    if (!silent) showToast(result.created ? 'Created private GitHub Gist!' : 'Synced to GitHub Gist');
+  } catch (err) {
+    if (el.syncDialog.open) {
+      el.syncStatusMsg.textContent = err.message;
+      el.syncStatusMsg.className = 'sync-status-msg is-error';
+    }
+    if (!silent) showToast(err.message, 'error');
+  } finally {
+    el.syncPushBtn.disabled = false;
+  }
+}
+
+async function performPull() {
+  const token = el.syncTokenInput.value.trim() || getSavedToken();
+  const gistId = el.syncGistInput.value.trim() || store.state.settings.gistId;
+  try {
+    el.syncStatusMsg.textContent = 'Pulling from GitHub Gist…';
+    el.syncStatusMsg.className = 'sync-status-msg muted';
+    el.syncPullBtn.disabled = true;
+    const { state, syncedAt } = await pullFromGist({ token, gistId });
+    setSavedToken(token);
+    store.updateSettings({ gistId, lastSyncedAt: syncedAt }, true);
+    store.replaceAllNodes(state);
+    el.syncStatusMsg.textContent = 'Pulled latest outline from GitHub Gist.';
+    el.syncStatusMsg.className = 'sync-status-msg is-ok';
+    updateSyncUI();
+    showToast('Pulled outline from GitHub Gist');
+  } catch (err) {
+    el.syncStatusMsg.textContent = err.message;
+    el.syncStatusMsg.className = 'sync-status-msg is-error';
+    showToast(err.message, 'error');
+  } finally {
+    el.syncPullBtn.disabled = false;
+  }
+}
+
+el.syncSaveBtn.addEventListener('click', () => {
+  saveSyncFields();
+  el.syncStatusMsg.textContent = 'Settings saved in browser localStorage.';
+  el.syncStatusMsg.className = 'sync-status-msg is-ok';
+  showToast('Sync settings saved');
+});
+
+el.syncPushBtn.addEventListener('click', () => {
+  saveSyncFields();
+  performPush({ silent: false });
+});
+
+el.syncPullBtn.addEventListener('click', () => {
+  saveSyncFields();
+  performPull();
+});
+
+el.syncDisconnectBtn.addEventListener('click', () => {
+  setSavedToken('');
+  store.updateSettings({ gistId: '', gistAutoSync: false, lastSyncedAt: null }, true);
+  el.syncTokenInput.value = '';
+  el.syncGistInput.value = '';
+  el.syncAutoInput.checked = false;
+  el.syncStatusMsg.textContent = 'Disconnected and cleared saved token.';
+  el.syncStatusMsg.className = 'sync-status-msg muted';
+  updateSyncUI();
+  showToast('GitHub Sync disconnected');
+});
+
+// ==========================================================================
+// Mobile Sticky Edit Toolbar
+// ==========================================================================
+
+function updateMobileToolbar() {
+  if (!isMobileViewport()) {
+    el.mobileToolbar.hidden = true;
+    return;
+  }
+  const active = document.activeElement;
+  const editingBullet = Boolean(
+    active && (active.classList.contains('node-text-input') || active.classList.contains('node-note-input'))
+  );
+  el.mobileToolbar.hidden = !editingBullet;
+}
+
+el.mobileToolbar.addEventListener('pointerdown', (e) => {
+  // Keep focus on the textarea when tapping toolbar buttons
+  if (e.target.closest('button[data-action]')) {
+    e.preventDefault();
+  }
+});
+
+el.mobileToolbar.addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-action]');
+  if (!btn || !activeNodeId) return;
+  const action = btn.dataset.action;
+  const id = activeNodeId;
+
+  switch (action) {
+    case 'indent':
+      if (store.indent(id)) pendingFocus = { nodeId: id, field: 'text', caret: 'end' };
+      break;
+    case 'outdent':
+      if (store.outdent(id)) pendingFocus = { nodeId: id, field: 'text', caret: 'end' };
+      break;
+    case 'move-up':
+      if (store.moveSibling(id, -1)) pendingFocus = { nodeId: id, field: 'text', caret: 'end' };
+      break;
+    case 'move-down':
+      if (store.moveSibling(id, 1)) pendingFocus = { nodeId: id, field: 'text', caret: 'end' };
+      break;
+    case 'note':
+      focusNodeField(id, 'note', 'end');
+      break;
+    case 'complete':
+      store.toggleComplete(id);
+      break;
+    case 'zoom':
+      store.setZoom(id);
+      break;
+    case 'delete':
+      store.deleteSubtree(id);
+      break;
+  }
+});
+
+// ==========================================================================
+// Global Event Bindings & Keyboard Shortcuts
+// ==========================================================================
+
+el.sidebarOpenBtn.addEventListener('click', () => toggleSidebar(true));
+el.sidebarCloseBtn.addEventListener('click', () => toggleSidebar(false));
+el.sidebarBackdrop.addEventListener('click', () => toggleSidebar(false));
+
+el.brandBtn.addEventListener('click', () => {
+  setSearchQuery('');
+  store.setZoom(store.state.rootId);
+});
+
+el.navHomeBtn.addEventListener('click', () => {
+  setSearchQuery('');
+  if (isMobileViewport()) toggleSidebar(false);
+  store.setZoom(store.state.rootId);
+});
+
+el.sidebarPaletteBtn.addEventListener('click', openPalette);
+el.toggleCompletedBtn.addEventListener('click', () => {
+  store.updateSettings({ hideCompleted: !store.state.settings.hideCompleted });
+});
+el.openIoBtn.addEventListener('click', () => openDialog(el.ioDialog));
+el.openSyncBtn.addEventListener('click', openSyncDialog);
+el.syncQuickBtn.addEventListener('click', () => performPush({ silent: false }));
+el.themeToggleBtn.addEventListener('click', cycleTheme);
+el.openShortcutsBtn.addEventListener('click', () => openDialog(el.shortcutsDialog));
+
+el.searchInput.addEventListener('input', () => setSearchQuery(el.searchInput.value));
+el.searchClearBtn.addEventListener('click', () => setSearchQuery('', { focusInput: true }));
+el.searchBannerClear.addEventListener('click', () => setSearchQuery(''));
+
+el.undoBtn.addEventListener('click', () => {
+  if (store.undo()) showToast('Undid last change');
+});
+el.redoBtn.addEventListener('click', () => {
+  if (store.redo()) showToast('Redid change');
+});
+el.expandAllBtn.addEventListener('click', () => {
+  store.setAllCollapsedUnder(store.state.zoomId, false);
+});
+el.collapseAllBtn.addEventListener('click', () => {
+  store.setAllCollapsedUnder(store.state.zoomId, true);
+});
+
+el.addRootItemBtn.addEventListener('click', () => {
+  const zoomNode = store.getZoomNode();
+  const created = store.insertChild(zoomNode.id, zoomNode.children.length, '');
+  if (created) pendingFocus = { nodeId: created.id, field: 'text', caret: 0 };
+});
+
+document.addEventListener('click', (e) => {
+  if (!el.nodeMenu.hidden && !el.nodeMenu.contains(e.target)) {
+    closeNodeMenu();
+  }
+});
+
+document.addEventListener('keydown', (e) => {
+  const mod = e.metaKey || e.ctrlKey;
+  const tag = document.activeElement?.tagName;
+  const inInput = tag === 'INPUT' || tag === 'TEXTAREA';
+
+  if (mod && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    openPalette();
+    return;
+  }
+
+  if (mod && e.key.toLowerCase() === 'f') {
+    e.preventDefault();
+    setSearchQuery(searchQuery, { focusInput: true });
+    return;
+  }
+
+  if (mod && e.key === '\\') {
+    e.preventDefault();
+    toggleSidebar();
+    return;
+  }
+
+  if (mod && e.key.toLowerCase() === 'z' && !e.altKey) {
+    const active = document.activeElement;
+    const isOutlineField =
+      !inInput ||
+      active?.classList.contains('node-text-input') ||
+      active?.classList.contains('node-note-input') ||
+      active?.classList.contains('zoom-title-input') ||
+      active?.classList.contains('zoom-note-input');
+    if (isOutlineField) {
+      if (store.canUndo() && !e.shiftKey) {
+        e.preventDefault();
+        store.undo();
+        return;
+      }
+      if (store.canRedo() && e.shiftKey) {
+        e.preventDefault();
+        store.redo();
+        return;
+      }
+    }
+  }
+
+  if (!inInput && e.key === '/') {
+    e.preventDefault();
+    setSearchQuery(searchQuery, { focusInput: true });
+    return;
+  }
+
+  if (!inInput && e.key === '?') {
+    e.preventDefault();
+    openDialog(el.shortcutsDialog);
+    return;
+  }
+
+  if (e.key === 'Escape') {
+    if (!el.nodeMenu.hidden) {
+      closeNodeMenu();
+      return;
+    }
+    if (searchQuery && document.activeElement === el.searchInput) {
+      setSearchQuery('');
+      el.searchInput.blur();
+    }
+  }
+});
+
+systemDarkMq.addEventListener('change', () => {
+  if (store.state.settings.theme === 'system') applyTheme();
+});
+
+window.addEventListener('resize', () => {
+  if (!isMobileViewport()) {
+    el.sidebarBackdrop.hidden = true;
+    el.mobileToolbar.hidden = true;
+  }
+});
+
+// Close context menu when scrolling canvas
+el.scrollContainer.addEventListener('scroll', () => {
+  if (!el.nodeMenu.hidden) closeNodeMenu();
+}, { passive: true });
+
+// ==========================================================================
+// Boot
+// ==========================================================================
+
+applySidebarVisibility();
+renderAll();

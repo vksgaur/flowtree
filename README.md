@@ -1,0 +1,77 @@
+# FlowTree
+
+A fast, minimalist, local-first personal outliner inspired by Workflowy. Zero build step, zero external dependencies, and ready to host free on **GitHub Pages**.
+
+## Features
+
+- **Infinite nested bullets** with subtle guide lines and Workflowy-style halo rings on collapsed parent bullets
+- **Zoom into any bullet** by clicking its dot (or `⌘/Ctrl + ]`) with clickable breadcrumb navigation
+- **Keyboard-first editing** — split with `Enter`, indent/outdent with `Tab` / `Shift+Tab`, reorder with `Alt+Shift+↑/↓`, notes with `Shift+Enter`, complete with `⌘/Ctrl+Enter`, delete/merge with `Backspace`, and full Undo/Redo (`⌘/Ctrl+Z`)
+- **Drag and drop** any bullet dot to reorder or nest items under another bullet
+- **Rich inline formatting** — clickable `#tags`, `@mentions`, URLs, `**bold**`, `*italic*`, `` `code` ``, and `~~strikethrough~~` (safely rendered without HTML injection)
+- **Instant search & tag filtering** with match highlighting and ancestor context preserved
+- **Quick Jump / Command Palette** (`⌘/Ctrl+K`) to jump to any bullet or run workspace commands
+- **Starred pins & live `#tags` sidebar**
+- **System / Light / Dark themes**
+- **Import & Export** — JSON (full backup), **OPML** (compatible with Workflowy, Dynalist, Logseq), and Markdown
+- **Optional GitHub Gist Sync** — sync across devices via a private GitHub Gist using your own Personal Access Token (`gist` scope), stored strictly in your browser's `localStorage`
+- **Mobile-friendly PWA** with a sticky touch toolbar for indent, outdent, move, note, complete, zoom, and delete
+
+## Run Locally
+
+Because FlowTree uses native ES modules with zero build step, serve the folder over HTTP:
+
+```bash
+python3 -m http.server 8000
+```
+
+Then open `http://localhost:8000`.
+
+## Host on GitHub Pages
+
+1. Create a new repository on GitHub (e.g., `flowtree`).
+2. Push these files to the `main` branch:
+   ```bash
+   git init
+   git add .
+   git commit -m "Initial FlowTree app"
+   git branch -M main
+   git remote add origin https://github.com/<your-username>/<your-repo>.git
+   git push -u origin main
+   ```
+3. In your GitHub repo, go to **Settings → Pages**.
+4. Under **Build and deployment → Source**, select **GitHub Actions** (the included `.github/workflows/deploy.yml` handles deployment automatically), **or** choose **Deploy from a branch** → `main` → `/ (root)`.
+5. Your app will be live at `https://<your-username>.github.io/<your-repo>/`.
+
+## Optional: Cross-Device Sync via Private GitHub Gist
+
+1. Go to GitHub **Settings → Developer settings → Personal access tokens → Tokens (classic)** and generate a token with only the **`gist`** scope (or use a fine-grained token with Gists read/write).
+2. In FlowTree, open **GitHub Sync** in the sidebar.
+3. Paste your token, leave **Gist ID** blank on your first device, and click **Push to GitHub**. FlowTree creates a **private** Gist and fills in the Gist ID.
+4. On another device, paste the same token and Gist ID and click **Pull from GitHub**.
+
+> **Privacy note:** Your token is saved only in your browser's `localStorage` and is sent directly from your browser to `api.github.com`.
+
+## Migrating from Workflowy
+
+1. In Workflowy, open the menu (`⋯`) → **Export all** → **OPML**.
+2. In FlowTree, click **Import / Export** in the sidebar and choose the downloaded `.opml` file.
+
+## Keyboard Shortcuts
+
+| Action | Shortcut |
+| --- | --- |
+| New sibling / split line | `Enter` |
+| Add / edit note | `Shift + Enter` |
+| Indent / outdent | `Tab` / `Shift + Tab` |
+| Move item up / down | `Alt + Shift + ↑ / ↓` |
+| Toggle complete | `⌘/Ctrl + Enter` |
+| Delete empty / merge with previous | `Backspace` |
+| Undo / Redo | `⌘/Ctrl + Z` / `Shift + ⌘/Ctrl + Z` |
+| Navigate between bullets | `↑` / `↓` |
+| Zoom in / out | `⌘/Ctrl + ]` / `⌘/Ctrl + [` |
+| Collapse / expand | `⌘/Ctrl + .` |
+| Quick jump & commands | `⌘/Ctrl + K` |
+| Search | `⌘/Ctrl + F` or `/` |
+| Toggle sidebar | `⌘/Ctrl + \` |
+| Shortcuts help | `?` |

@@ -1,0 +1,807 @@
+// FlowTree — Normalized Tree Store, Persistence & Undo/Redo
+
+export const STORAGE_KEY = 'flowtree.data.v1';
+export const SYNC_TOKEN_KEY = 'flowtree.github.token';
+
+const MAX_UNDO = 120;
+const COALESCE_MS = 900;
+
+let idCounter = 0;
+
+export function generateId() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return 'n_' + crypto.randomUUID().slice(0, 12);
+  }
+  idCounter += 1;
+  return 'n_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7) + idCounter;
+}
+
+export function createNode(text = '', overrides = {}) {
+  const now = Date.now();
+  return {
+    id: generateId(),
+    text,
+    note: '',
+    children: [],
+    collapsed: false,
+    completed: false,
+    starred: false,
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+export function defaultSettings() {
+  return {
+    theme: 'system', // 'system' | 'light' | 'dark'
+    hideCompleted: false,
+    sidebarOpen: true,
+    gistId: '',
+    gistAutoSync: false,
+    lastSyncedAt: null,
+  };
+}
+
+export function buildDemoState() {
+  const nodes = {};
+  const add = (text, opts = {}, childSpecs = []) => {
+    const node = createNode(text, opts);
+    nodes[node.id] = node;
+    for (const spec of childSpecs) {
+      const child = add(spec.text, spec.opts || {}, spec.children || []);
+      node.children.push(child.id);
+    }
+    return node;
+  };
+
+  const welcome = add(
+    'Welcome to FlowTree #guide',
+    {
+      starred: true,
+      note: 'Click any bullet dot to zoom in. Everything saves automatically in your browser.',
+    },
+    [
+      {
+        text: 'Click the **bullet dot** to zoom into any item (use breadcrumbs at top to return)',
+      },
+      {
+        text: 'Press `Enter` to add a bullet, `Tab` to indent, `Shift+Tab` to outdent',
+      },
+      {
+        text: 'Press `Shift+Enter` to add a note, `Cmd/Ctrl+Enter` to check off a task',
+      },
+      {
+        text: 'Use #tags, @mentions, **bold**, *italic*, `code`, and https://links',
+      },
+      {
+        text: 'Drag any bullet dot to reorder or nest items underneath another',
+      },
+      {
+        text: 'Press `Cmd/Ctrl+K` for Quick Jump and commands',
+      },
+    ]
+  );
+
+  const today = add(
+    'Today',
+    { starred: true },
+    [
+      { text: 'Plan top 3 priorities #focus' },
+      { text: 'Draft weekly notes with @self' },
+      { text: 'Review inbox and clear quick replies', opts: { completed: true } },
+    ]
+  );
+
+  const projects = add(
+    'Projects',
+    { note: 'Active personal work & ideas' },
+    [
+      {
+        text: 'Personal website #writing',
+        opts: { collapsed: true },
+        children: [
+          { text: 'Outline homepage bio' },
+          { text: 'Collect 3 favorite articles' },
+          { text: 'Deploy to GitHub Pages' },
+        ],
+      },
+      {
+        text: 'Reading list #books',
+        children: [
+          { text: 'How to Take Smart Notes — Sönke Ahrens' },
+          { text: 'The Art of Doing Science and Engineering' },
+        ],
+      },
+    ]
+  );
+
+  const root = createNode('Home', {
+    id: 'root',
+    children: [welcome.id, today.id, projects.id],
+  });
+  nodes[root.id] = root;
+
+  return {
+    version: 1,
+    rootId: 'root',
+    zoomId: 'root',
+    nodes,
+    settings: defaultSettings(),
+  };
+}
+
+function deepClone(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+/**
+ * Ensures the loaded/imported state has a valid root, no dangling child refs,
+ * no cycles, and sane settings.
+ */
+export function normalizeState(raw) {
+  if (!raw || typeof raw !== 'object' || !raw.nodes || typeof raw.nodes !== 'object') {
+    return buildDemoState();
+  }
+
+  const rootId = typeof raw.rootId === 'string' && raw.nodes[raw.rootId] ? raw.rootId : 'root';
+  const nodes = {};
+
+  for (const [id, item] of Object.entries(raw.nodes)) {
+    if (!item || typeof item !== 'object') continue;
+    nodes[id] = {
+      id,
+      text: typeof item.text === 'string' ? item.text : '',
+      note: typeof item.note === 'string' ? item.note : '',
+      children: Array.isArray(item.children) ? item.children.filter((cid) => typeof cid === 'string') : [],
+      collapsed: Boolean(item.collapsed),
+      completed: Boolean(item.completed),
+      starred: Boolean(item.starred),
+      createdAt: typeof item.createdAt === 'number' ? item.createdAt : Date.now(),
+      updatedAt: typeof item.updatedAt === 'number' ? item.updatedAt : Date.now(),
+    };
+  }
+
+  if (!nodes[rootId]) {
+    nodes[rootId] = createNode('Home', { id: rootId });
+  }
+
+  // Prune missing refs and prevent cycles / duplicate parents via DFS
+  const visited = new Set([rootId]);
+  const cleanTree = (nodeId) => {
+    const node = nodes[nodeId];
+    if (!node) return;
+    const validChildren = [];
+    for (const cid of node.children) {
+      if (!nodes[cid] || visited.has(cid)) continue;
+      visited.add(cid);
+      validChildren.push(cid);
+      cleanTree(cid);
+    }
+    node.children = validChildren;
+  };
+  cleanTree(rootId);
+
+  // Drop unreachable orphans
+  for (const id of Object.keys(nodes)) {
+    if (!visited.has(id)) delete nodes[id];
+  }
+
+  const settings = { ...defaultSettings(), ...(raw.settings && typeof raw.settings === 'object' ? raw.settings : {}) };
+  const zoomId = typeof raw.zoomId === 'string' && nodes[raw.zoomId] ? raw.zoomId : rootId;
+
+  return {
+    version: 1,
+    rootId,
+    zoomId,
+    nodes,
+    settings,
+  };
+}
+
+export class OutlineStore {
+  constructor(onChange) {
+    this.onChange = onChange;
+    this.state = this.load();
+    this.undoStack = [];
+    this.redoStack = [];
+    this.lastUndoAt = 0;
+    this.lastUndoTag = '';
+    this.parentMap = new Map();
+    this.rebuildParentMap();
+  }
+
+  load() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return buildDemoState();
+      return normalizeState(JSON.parse(raw));
+    } catch {
+      return buildDemoState();
+    }
+  }
+
+  save() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err?.message || 'Storage quota exceeded' };
+    }
+  }
+
+  rebuildParentMap() {
+    this.parentMap.clear();
+    for (const node of Object.values(this.state.nodes)) {
+      for (const childId of node.children) {
+        this.parentMap.set(childId, node.id);
+      }
+    }
+  }
+
+  snapshot() {
+    return {
+      nodes: deepClone(this.state.nodes),
+      zoomId: this.state.zoomId,
+    };
+  }
+
+  pushUndo(tag = '') {
+    const now = Date.now();
+    // Coalesce rapid text edits on the same node
+    if (tag && tag === this.lastUndoTag && now - this.lastUndoAt < COALESCE_MS && this.undoStack.length > 0) {
+      this.lastUndoAt = now;
+      return;
+    }
+    this.undoStack.push(this.snapshot());
+    if (this.undoStack.length > MAX_UNDO) {
+      this.undoStack.shift();
+    }
+    this.redoStack = [];
+    this.lastUndoAt = now;
+    this.lastUndoTag = tag;
+  }
+
+  canUndo() {
+    return this.undoStack.length > 0;
+  }
+
+  canRedo() {
+    return this.redoStack.length > 0;
+  }
+
+  undo() {
+    if (!this.undoStack.length) return false;
+    this.redoStack.push(this.snapshot());
+    const snap = this.undoStack.pop();
+    this.state.nodes = snap.nodes;
+    this.state.zoomId = this.state.nodes[snap.zoomId] ? snap.zoomId : this.state.rootId;
+    this.lastUndoTag = '';
+    this.rebuildParentMap();
+    this.emit({ type: 'undo' });
+    return true;
+  }
+
+  redo() {
+    if (!this.redoStack.length) return false;
+    this.undoStack.push(this.snapshot());
+    const snap = this.redoStack.pop();
+    this.state.nodes = snap.nodes;
+    this.state.zoomId = this.state.nodes[snap.zoomId] ? snap.zoomId : this.state.rootId;
+    this.lastUndoTag = '';
+    this.rebuildParentMap();
+    this.emit({ type: 'redo' });
+    return true;
+  }
+
+  emit(meta = {}) {
+    if (this.onChange) this.onChange(meta);
+  }
+
+  getNode(id) {
+    return this.state.nodes[id] || null;
+  }
+
+  getParentId(id) {
+    return this.parentMap.get(id) || null;
+  }
+
+  getParent(id) {
+    const pid = this.getParentId(id);
+    return pid ? this.getNode(pid) : null;
+  }
+
+  getRoot() {
+    return this.getNode(this.state.rootId);
+  }
+
+  getZoomNode() {
+    return this.getNode(this.state.zoomId) || this.getRoot();
+  }
+
+  getBreadcrumbs(nodeId = this.state.zoomId) {
+    const path = [];
+    let current = this.getNode(nodeId);
+    const guard = new Set();
+    while (current && !guard.has(current.id)) {
+      guard.add(current.id);
+      path.unshift(current);
+      const pid = this.getParentId(current.id);
+      current = pid ? this.getNode(pid) : null;
+    }
+    return path;
+  }
+
+  isAncestor(potentialAncestorId, nodeId) {
+    let pid = this.getParentId(nodeId);
+    const guard = new Set();
+    while (pid && !guard.has(pid)) {
+      if (pid === potentialAncestorId) return true;
+      guard.add(pid);
+      pid = this.getParentId(pid);
+    }
+    return false;
+  }
+
+  setZoom(nodeId) {
+    if (!this.state.nodes[nodeId]) return;
+    this.state.zoomId = nodeId;
+    this.emit({ type: 'zoom', nodeId, skipSync: true });
+  }
+
+  updateSettings(patch, skipSync = true) {
+    Object.assign(this.state.settings, patch);
+    this.emit({ type: 'settings', skipSync });
+  }
+
+  updateText(id, text) {
+    const node = this.getNode(id);
+    if (!node || node.text === text) return;
+    this.pushUndo(`text:${id}`);
+    node.text = text;
+    node.updatedAt = Date.now();
+    this.emit({ type: 'text', nodeId: id, partial: true });
+  }
+
+  updateNote(id, note) {
+    const node = this.getNode(id);
+    if (!node || node.note === note) return;
+    this.pushUndo(`note:${id}`);
+    node.note = note;
+    node.updatedAt = Date.now();
+    this.emit({ type: 'note', nodeId: id, partial: true });
+  }
+
+  toggleCollapse(id, forceValue) {
+    const node = this.getNode(id);
+    if (!node) return;
+    const next = typeof forceValue === 'boolean' ? forceValue : !node.collapsed;
+    if (node.collapsed === next) return;
+    node.collapsed = next;
+    node.updatedAt = Date.now();
+    this.emit({ type: 'collapse', nodeId: id });
+  }
+
+  setAllCollapsedUnder(rootId, collapsed) {
+    const walk = (id) => {
+      const node = this.getNode(id);
+      if (!node) return;
+      if (id !== rootId && node.children.length > 0) {
+        node.collapsed = collapsed;
+      }
+      for (const cid of node.children) walk(cid);
+    };
+    walk(rootId);
+    this.emit({ type: 'collapse-all' });
+  }
+
+  toggleComplete(id) {
+    const node = this.getNode(id);
+    if (!node || id === this.state.rootId) return;
+    this.pushUndo();
+    node.completed = !node.completed;
+    node.updatedAt = Date.now();
+    this.emit({ type: 'complete', nodeId: id });
+  }
+
+  toggleStar(id) {
+    const node = this.getNode(id);
+    if (!node || id === this.state.rootId) return;
+    this.pushUndo();
+    node.starred = !node.starred;
+    node.updatedAt = Date.now();
+    this.emit({ type: 'star', nodeId: id });
+  }
+
+  insertChild(parentId, index, text = '', overrides = {}) {
+    const parent = this.getNode(parentId);
+    if (!parent) return null;
+    this.pushUndo();
+    const node = createNode(text, overrides);
+    this.state.nodes[node.id] = node;
+    const clamped = Math.max(0, Math.min(index, parent.children.length));
+    parent.children.splice(clamped, 0, node.id);
+    parent.collapsed = false;
+    parent.updatedAt = Date.now();
+    this.parentMap.set(node.id, parentId);
+    this.emit({ type: 'insert', nodeId: node.id });
+    return node;
+  }
+
+  /**
+   * Workflowy-style Enter splitting at caret position.
+   * Returns the ID of the newly created node to focus.
+   */
+  splitNode(id, caretPos) {
+    const node = this.getNode(id);
+    if (!node) return null;
+    const parent = this.getParent(id);
+    if (!parent) {
+      return this.insertChild(id, 0, '')?.id || null;
+    }
+
+    const before = node.text.slice(0, caretPos);
+    const after = node.text.slice(caretPos);
+
+    this.pushUndo();
+
+    // If caret is at start of non-empty node with no children -> insert blank sibling above
+    if (caretPos === 0 && node.text.length > 0 && node.children.length === 0) {
+      const idx = parent.children.indexOf(id);
+      const blank = createNode('');
+      this.state.nodes[blank.id] = blank;
+      parent.children.splice(idx, 0, blank.id);
+      this.parentMap.set(blank.id, parent.id);
+      this.emit({ type: 'split', nodeId: id });
+      return id; // keep focus on original text (shifted down)
+    }
+
+    node.text = before;
+    node.updatedAt = Date.now();
+
+    const newNode = createNode(after);
+    this.state.nodes[newNode.id] = newNode;
+
+    // If node is expanded and has children, insert as first child
+    if (node.children.length > 0 && !node.collapsed && id !== this.state.zoomId) {
+      node.children.unshift(newNode.id);
+      this.parentMap.set(newNode.id, node.id);
+    } else {
+      const idx = parent.children.indexOf(id);
+      parent.children.splice(idx + 1, 0, newNode.id);
+      this.parentMap.set(newNode.id, parent.id);
+    }
+
+    this.emit({ type: 'split', nodeId: newNode.id });
+    return newNode.id;
+  }
+
+  deleteSubtree(id) {
+    if (id === this.state.rootId) return false;
+    const parent = this.getParent(id);
+    if (!parent) return false;
+
+    this.pushUndo();
+    const idx = parent.children.indexOf(id);
+    if (idx !== -1) parent.children.splice(idx, 1);
+
+    const removeRecursive = (nid) => {
+      const n = this.state.nodes[nid];
+      if (!n) return;
+      for (const cid of n.children) removeRecursive(cid);
+      delete this.state.nodes[nid];
+      this.parentMap.delete(nid);
+    };
+    removeRecursive(id);
+
+    if (!this.state.nodes[this.state.zoomId]) {
+      this.state.zoomId = parent.id;
+    }
+    this.emit({ type: 'delete', nodeId: id });
+    return true;
+  }
+
+  mergeWithPrevious(id, prevId) {
+    const node = this.getNode(id);
+    const prev = this.getNode(prevId);
+    if (!node || !prev || id === this.state.zoomId || prevId === this.state.zoomId) return null;
+
+    // Avoid weird merges when current node still has nested children
+    if (node.children.length > 0 && node.text.length > 0) return null;
+
+    const caretTarget = prev.text.length;
+    this.pushUndo();
+
+    prev.text = prev.text + node.text;
+    if (!prev.note && node.note) prev.note = node.note;
+    prev.updatedAt = Date.now();
+
+    const parent = this.getParent(id);
+    if (parent) {
+      const idx = parent.children.indexOf(id);
+      if (idx !== -1) parent.children.splice(idx, 1);
+    }
+
+    // Reparent any children (empty text case) onto prev
+    if (node.children.length > 0) {
+      prev.children.push(...node.children);
+      prev.collapsed = false;
+      for (const cid of node.children) {
+        this.parentMap.set(cid, prev.id);
+      }
+    }
+
+    delete this.state.nodes[id];
+    this.parentMap.delete(id);
+    this.emit({ type: 'merge', nodeId: prev.id });
+    return { focusId: prev.id, caret: caretTarget };
+  }
+
+  indent(id) {
+    if (id === this.state.rootId || id === this.state.zoomId) return false;
+    const parent = this.getParent(id);
+    if (!parent) return false;
+    const idx = parent.children.indexOf(id);
+    if (idx <= 0) return false;
+
+    const newParentId = parent.children[idx - 1];
+    const newParent = this.getNode(newParentId);
+    if (!newParent) return false;
+
+    this.pushUndo();
+    parent.children.splice(idx, 1);
+    newParent.children.push(id);
+    newParent.collapsed = false;
+    newParent.updatedAt = Date.now();
+    this.parentMap.set(id, newParentId);
+    this.emit({ type: 'indent', nodeId: id });
+    return true;
+  }
+
+  outdent(id) {
+    if (id === this.state.rootId || id === this.state.zoomId) return false;
+    const parent = this.getParent(id);
+    if (!parent || parent.id === this.state.zoomId) return false;
+    const grandParent = this.getParent(parent.id);
+    if (!grandParent) return false;
+
+    const pIdx = parent.children.indexOf(id);
+    const gpIdx = grandParent.children.indexOf(parent.id);
+    if (pIdx === -1 || gpIdx === -1) return false;
+
+    this.pushUndo();
+    parent.children.splice(pIdx, 1);
+    grandParent.children.splice(gpIdx + 1, 0, id);
+    grandParent.updatedAt = Date.now();
+    this.parentMap.set(id, grandParent.id);
+    this.emit({ type: 'outdent', nodeId: id });
+    return true;
+  }
+
+  moveSibling(id, delta) {
+    if (id === this.state.rootId || id === this.state.zoomId) return false;
+    const parent = this.getParent(id);
+    if (!parent) return false;
+    const idx = parent.children.indexOf(id);
+    const target = idx + delta;
+    if (idx === -1 || target < 0 || target >= parent.children.length) return false;
+
+    this.pushUndo();
+    const [moved] = parent.children.splice(idx, 1);
+    parent.children.splice(target, 0, moved);
+    parent.updatedAt = Date.now();
+    this.emit({ type: 'move', nodeId: id });
+    return true;
+  }
+
+  moveNode(sourceId, targetParentId, targetIndex) {
+    if (sourceId === this.state.rootId) return false;
+    if (sourceId === targetParentId) return false;
+    if (this.isAncestor(sourceId, targetParentId)) return false;
+
+    const oldParent = this.getParent(sourceId);
+    const newParent = this.getNode(targetParentId);
+    if (!oldParent || !newParent) return false;
+
+    const oldIdx = oldParent.children.indexOf(sourceId);
+    if (oldIdx === -1) return false;
+
+    let insertIdx = targetIndex;
+    if (oldParent.id === newParent.id && oldIdx < insertIdx) {
+      insertIdx -= 1;
+    }
+    insertIdx = Math.max(0, Math.min(insertIdx, newParent.children.length));
+
+    if (oldParent.id === newParent.id && oldIdx === insertIdx) return false;
+
+    this.pushUndo();
+    oldParent.children.splice(oldIdx, 1);
+    newParent.children.splice(insertIdx, 0, sourceId);
+    newParent.collapsed = false;
+    newParent.updatedAt = Date.now();
+    this.parentMap.set(sourceId, newParent.id);
+    this.emit({ type: 'move', nodeId: sourceId });
+    return true;
+  }
+
+  duplicateSubtree(id) {
+    if (id === this.state.rootId) return null;
+    const parent = this.getParent(id);
+    if (!parent) return null;
+
+    this.pushUndo();
+    const cloneRec = (nid) => {
+      const orig = this.getNode(nid);
+      if (!orig) return null;
+      const copy = createNode(orig.text, {
+        note: orig.note,
+        collapsed: orig.collapsed,
+        completed: orig.completed,
+        starred: orig.starred,
+      });
+      this.state.nodes[copy.id] = copy;
+      for (const cid of orig.children) {
+        const childCopy = cloneRec(cid);
+        if (childCopy) {
+          copy.children.push(childCopy.id);
+          this.parentMap.set(childCopy.id, copy.id);
+        }
+      }
+      return copy;
+    };
+
+    const dup = cloneRec(id);
+    const idx = parent.children.indexOf(id);
+    parent.children.splice(idx + 1, 0, dup.id);
+    this.parentMap.set(dup.id, parent.id);
+    this.emit({ type: 'duplicate', nodeId: dup.id });
+    return dup.id;
+  }
+
+  clearCompleted() {
+    this.pushUndo();
+    let count = 0;
+    const prune = (parentId) => {
+      const parent = this.getNode(parentId);
+      if (!parent) return;
+      const keep = [];
+      for (const cid of parent.children) {
+        const child = this.getNode(cid);
+        if (!child) continue;
+        if (child.completed) {
+          count += 1;
+          const dropRec = (nid) => {
+            const n = this.getNode(nid);
+            if (!n) return;
+            for (const sub of n.children) dropRec(sub);
+            delete this.state.nodes[nid];
+            this.parentMap.delete(nid);
+          };
+          dropRec(cid);
+        } else {
+          keep.push(cid);
+          prune(cid);
+        }
+      }
+      parent.children = keep;
+    };
+    prune(this.state.rootId);
+    if (count > 0) {
+      if (!this.state.nodes[this.state.zoomId]) this.state.zoomId = this.state.rootId;
+      this.emit({ type: 'clear-completed' });
+    }
+    return count;
+  }
+
+  replaceAllNodes(newState) {
+    this.pushUndo();
+    const normalized = normalizeState({
+      ...newState,
+      settings: { ...this.state.settings },
+    });
+    this.state = normalized;
+    this.rebuildParentMap();
+    this.emit({ type: 'replace' });
+  }
+
+  /**
+   * Append a forest of plain tree objects `{ text, note, completed, children: [...] }`
+   * inside `parentId`.
+   */
+  appendForest(parentId, forest) {
+    const parent = this.getNode(parentId);
+    if (!parent || !Array.isArray(forest) || forest.length === 0) return 0;
+
+    this.pushUndo();
+    let count = 0;
+    const addRec = (item, pid) => {
+      const node = createNode(item.text || '', {
+        note: item.note || '',
+        completed: Boolean(item.completed),
+        collapsed: Boolean(item.collapsed),
+        starred: Boolean(item.starred),
+      });
+      this.state.nodes[node.id] = node;
+      this.parentMap.set(node.id, pid);
+      count += 1;
+      if (Array.isArray(item.children)) {
+        for (const child of item.children) {
+          const cid = addRec(child, node.id);
+          node.children.push(cid);
+        }
+      }
+      return node.id;
+    };
+
+    for (const item of forest) {
+      parent.children.push(addRec(item, parent.id));
+    }
+    parent.collapsed = false;
+    parent.updatedAt = Date.now();
+    this.emit({ type: 'import' });
+    return count;
+  }
+
+  getStarredNodes() {
+    const list = [];
+    for (const node of Object.values(this.state.nodes)) {
+      if (node.id !== this.state.rootId && node.starred) {
+        list.push(node);
+      }
+    }
+    return list.sort((a, b) => a.text.localeCompare(b.text));
+  }
+
+  getTags() {
+    const counts = new Map();
+    const tagRe = /(^|[\s(])(#[a-zA-Z0-9][\w-]*)/g;
+    for (const node of Object.values(this.state.nodes)) {
+      if (node.id === this.state.rootId) continue;
+      const combined = `${node.text}\n${node.note}`;
+      const seenInNode = new Set();
+      let m;
+      tagRe.lastIndex = 0;
+      while ((m = tagRe.exec(combined)) !== null) {
+        const tag = m[2].toLowerCase();
+        if (!seenInNode.has(tag)) {
+          seenInNode.add(tag);
+          counts.set(tag, (counts.get(tag) || 0) + 1);
+        }
+      }
+    }
+    return Array.from(counts.entries())
+      .map(([tag, count]) => ({ tag, count }))
+      .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
+  }
+
+  getStats() {
+    let total = 0;
+    let completed = 0;
+    for (const node of Object.values(this.state.nodes)) {
+      if (node.id === this.state.rootId) continue;
+      total += 1;
+      if (node.completed) completed += 1;
+    }
+    return { total, completed };
+  }
+
+  getVisibleNodeIds(zoomId = this.state.zoomId, hideCompleted = this.state.settings.hideCompleted, filterFn = null) {
+    const result = [];
+    const walk = (id) => {
+      const node = this.getNode(id);
+      if (!node) return;
+      for (const cid of node.children) {
+        const child = this.getNode(cid);
+        if (!child) continue;
+        if (hideCompleted && child.completed && !filterFn) continue;
+        if (filterFn && !filterFn(child)) continue;
+        result.push(cid);
+        if (!child.collapsed || filterFn) {
+          walk(cid);
+        }
+      }
+    };
+    walk(zoomId);
+    return result;
+  }
+}
