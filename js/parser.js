@@ -2,7 +2,9 @@
 // Supports: https/http URLs, #tags, @mentions, **bold**, *italic*, ~~strike~~, `code`, and search highlighting.
 
 const TOKEN_RE =
-  /(`[^`\n]+`|\*\*[^*\n]+\*\*|~~[^~\n]+~~|\*(?!\s)[^*\n]+(?<!\s)\*|https?:\/\/[^\s<>()]+|(?<=^|[\s(])#[a-zA-Z0-9][\w-]*|(?<=^|[\s(])@[a-zA-Z0-9][\w-]*)/g;
+  /(\[\[[^\]\n]+\]\]|`[^`\n]+`|\*\*[^*\n]+\*\*|~~[^~\n]+~~|\*(?!\s)[^*\n]+(?<!\s)\*|https?:\/\/[^\s<>()]+|(?<=^|[\s(])#[a-zA-Z0-9][\w-]*|(?<=^|[\s(])@[a-zA-Z0-9][\w-]*)/g;
+
+const WIKI_RE = /\[\[([^\]\n]+)\]\]/g;
 
 function appendHighlightedText(parent, text, queryLower) {
   if (!text) return;
@@ -33,7 +35,11 @@ function appendHighlightedText(parent, text, queryLower) {
 /**
  * Safely populates `container` with formatted inline nodes.
  */
-export function renderRichText(container, rawText, { query = '', onTagClick = null } = {}) {
+export function renderRichText(
+  container,
+  rawText,
+  { query = '', onTagClick = null, onWikiClick = null, wikiExists = null } = {}
+) {
   container.textContent = '';
   if (!rawText) return;
 
@@ -49,7 +55,24 @@ export function renderRichText(container, rawText, { query = '', onTagClick = nu
 
     const token = match[0];
 
-    if (token.startsWith('`') && token.endsWith('`') && token.length >= 2) {
+    if (token.startsWith('[[') && token.endsWith(']]') && token.length > 4) {
+      const target = token.slice(2, -2).trim();
+      const exists = typeof wikiExists === 'function' ? Boolean(wikiExists(target)) : true;
+      const span = document.createElement('span');
+      span.className = `inline-wikilink${exists ? '' : ' is-missing'}`;
+      span.setAttribute('role', 'button');
+      span.tabIndex = -1;
+      span.title = exists ? `Open concept: ${target}` : `Create blank node: ${target}`;
+      appendHighlightedText(span, target, queryLower);
+      span.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+      });
+      span.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (onWikiClick) onWikiClick(target);
+      });
+      container.appendChild(span);
+    } else if (token.startsWith('`') && token.endsWith('`') && token.length >= 2) {
       const el = document.createElement('code');
       el.className = 'inline-code';
       appendHighlightedText(el, token.slice(1, -1), queryLower);
@@ -131,9 +154,109 @@ export function renderRichText(container, rawText, { query = '', onTagClick = nu
 export function plainPreview(text) {
   if (!text) return '';
   return text
+    .replace(/\[\[([^\]\n]+)\]\]/g, '$1')
     .replace(/\*\*([^*]+)\*\*/g, '$1')
     .replace(/~~([^~]+)~~/g, '$1')
     .replace(/\*([^*]+)\*/g, '$1')
     .replace(/`([^`]+)`/g, '$1')
     .trim();
+}
+
+/**
+ * Extracts all unique trimmed `[[wiki-link]]` target names in a string.
+ */
+export function extractWikiLinks(text) {
+  if (!text) return [];
+  const results = [];
+  WIKI_RE.lastIndex = 0;
+  let m;
+  while ((m = WIKI_RE.exec(text)) !== null) {
+    const title = m[1].trim();
+    if (title) results.push(title);
+  }
+  return results;
+}
+
+/**
+ * Computes a bounded Levenshtein edit distance for typo-tolerant suggestions.
+ */
+function levenshtein(a, b) {
+  const m = a.length;
+  const n = b.length;
+  if (Math.abs(m - n) > 3) return 99;
+  const prev = new Array(n + 1);
+  const curr = new Array(n + 1);
+  for (let j = 0; j <= n; j += 1) prev[j] = j;
+  for (let i = 1; i <= m; i += 1) {
+    curr[0] = i;
+    let rowMin = curr[0];
+    for (let j = 1; j <= n; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+      if (curr[j] < rowMin) rowMin = curr[j];
+    }
+    if (rowMin > 3) return 99;
+    for (let j = 0; j <= n; j += 1) prev[j] = curr[j];
+  }
+  return prev[n];
+}
+
+/**
+ * Ranks a candidate title against a query (higher score = better match, 0 = no match).
+ * Catches exact, prefix, word-boundary, substring, multi-word, typo, and subsequence matches.
+ */
+export function fuzzyMatchScore(rawQuery, rawCandidate) {
+  const q = (rawQuery || '').trim().toLowerCase();
+  const c = (rawCandidate || '').trim().toLowerCase();
+  if (!c) return 0;
+  if (!q) return 10;
+  if (c === q) return 1000;
+  if (c.startsWith(q)) return 850 - Math.min(c.length - q.length, 100);
+
+  const subIdx = c.indexOf(q);
+  if (subIdx !== -1) {
+    const atWordStart = subIdx === 0 || /[\s\-_/(:]/.test(c[subIdx - 1]);
+    return (atWordStart ? 700 : 540) - Math.min(subIdx, 100);
+  }
+
+  // All query words appear anywhere in candidate
+  const qWords = q.split(/\s+/).filter(Boolean);
+  if (qWords.length > 1 && qWords.every((w) => c.includes(w))) {
+    return 440 - Math.min(c.length, 80);
+  }
+
+  // Typo tolerance against full title or individual words
+  if (q.length >= 3) {
+    const maxDist = q.length >= 6 ? 2 : 1;
+    const fullDist = levenshtein(q, c);
+    if (fullDist <= maxDist) return 360 - fullDist * 55;
+
+    const cWords = c.split(/[\s\-_/]+/).filter(Boolean);
+    for (const w of cWords) {
+      if (w.length < 3) continue;
+      const d = levenshtein(q, w.slice(0, Math.max(w.length, q.length)));
+      if (d <= maxDist) return 320 - d * 55;
+      if (w.length > q.length + 1) {
+        const pd = levenshtein(q, w.slice(0, q.length));
+        if (pd <= maxDist) return 290 - pd * 55;
+      }
+    }
+  }
+
+  // Ordered character subsequence match (e.g. "sr" -> "Spaced Repetition")
+  let qi = 0;
+  let gaps = 0;
+  let lastPos = -1;
+  for (let ci = 0; ci < c.length && qi < q.length; ci += 1) {
+    if (c[ci] === q[qi]) {
+      if (lastPos !== -1 && ci - lastPos > 1) gaps += ci - lastPos - 1;
+      lastPos = ci;
+      qi += 1;
+    }
+  }
+  if (qi === q.length) {
+    return Math.max(60, 220 - gaps * 6 - Math.min(c.length, 60));
+  }
+
+  return 0;
 }

@@ -1,7 +1,7 @@
 // FlowTree — Main UI Controller & Interaction Engine
 
 import { OutlineStore, buildDemoState } from './store.js';
-import { renderRichText, plainPreview } from './parser.js';
+import { renderRichText, plainPreview, fuzzyMatchScore } from './parser.js';
 import {
   exportJSON,
   exportOPML,
@@ -68,6 +68,13 @@ const el = {
   emptyState: document.getElementById('empty-state'),
   emptyStateMsg: document.getElementById('empty-state-msg'),
   addRootItemBtn: document.getElementById('add-root-item-btn'),
+  backlinksSection: document.getElementById('backlinks-section'),
+  backlinksTitle: document.getElementById('backlinks-title'),
+  backlinksList: document.getElementById('backlinks-list'),
+  unlinkedDetails: document.getElementById('unlinked-details'),
+  unlinkedSummary: document.getElementById('unlinked-summary'),
+  unlinkedList: document.getElementById('unlinked-list'),
+  wikiPicker: document.getElementById('wiki-picker'),
 
   mobileToolbar: document.getElementById('mobile-toolbar'),
 
@@ -123,6 +130,7 @@ let syncStatusKind = 'idle'; // 'idle' | 'syncing' | 'synced' | 'dirty' | 'offli
 let syncErrorText = '';
 let lastUserEditAt = 0;
 let lastAutoSyncAttemptAt = 0;
+let wikiPickerState = null; // { textarea, nodeId, field, startIdx, query, items, index }
 
 const systemDarkMq = window.matchMedia('(prefers-color-scheme: dark)');
 
@@ -405,9 +413,375 @@ function renderAll() {
   renderBreadcrumbs();
   renderZoomHeader();
   renderTree();
+  renderBacklinks();
   renderSidebar();
   updateUndoRedoButtons();
   updateSyncUI();
+}
+
+function handleWikiLinkClick(title) {
+  const res = store.openOrCreateConcept(title);
+  if (!res) return;
+  setSearchQuery('');
+  store.setZoom(res.node.id);
+  if (res.created) {
+    showToast(`Created blank concept “${res.node.text}” under Concepts`);
+  }
+}
+
+function richTextOpts(query = '') {
+  return {
+    query,
+    onTagClick: (tag) => setSearchQuery(tag),
+    onWikiClick: (title) => handleWikiLinkClick(title),
+    wikiExists: (title) => Boolean(store.findNodeByTitle(title)),
+  };
+}
+
+// ==========================================================================
+// Backlinks & Unlinked Mentions Panel
+// ==========================================================================
+
+function renderBacklinks() {
+  const zoomNode = store.getZoomNode();
+  if (!zoomNode || zoomNode.id === store.state.rootId) {
+    el.backlinksSection.hidden = true;
+    return;
+  }
+
+  const title = plainPreview(zoomNode.text).trim();
+  const backlinks = store.getBacklinks(zoomNode.id);
+  const unlinked = store.getUnlinkedMentions(zoomNode.id);
+
+  if (!backlinks.length && !unlinked.length) {
+    el.backlinksSection.hidden = true;
+    return;
+  }
+
+  el.backlinksSection.hidden = false;
+  el.backlinksTitle.textContent = `Linked references (${backlinks.length})`;
+  el.backlinksList.textContent = '';
+
+  if (!backlinks.length) {
+    const empty = document.createElement('li');
+    empty.className = 'muted';
+    empty.style.fontSize = '13px';
+    empty.textContent = title
+      ? `No bullets link to [[${title}]] yet.`
+      : 'No linked references yet.';
+    el.backlinksList.appendChild(empty);
+  } else {
+    for (const { node, breadcrumbs } of backlinks) {
+      el.backlinksList.appendChild(createBacklinkCard(node, breadcrumbs, { unlinkedTitle: null }));
+    }
+  }
+
+  if (unlinked.length) {
+    el.unlinkedDetails.hidden = false;
+    el.unlinkedSummary.textContent = `Unlinked mentions (${unlinked.length})`;
+    el.unlinkedList.textContent = '';
+    for (const { node, breadcrumbs } of unlinked) {
+      el.unlinkedList.appendChild(createBacklinkCard(node, breadcrumbs, { unlinkedTitle: title }));
+    }
+  } else {
+    el.unlinkedDetails.hidden = true;
+    el.unlinkedList.textContent = '';
+  }
+}
+
+function createBacklinkCard(node, breadcrumbs, { unlinkedTitle = null } = {}) {
+  const li = document.createElement('li');
+  li.className = 'backlink-card';
+  li.addEventListener('click', () => {
+    setSearchQuery('');
+    store.setZoom(node.id);
+  });
+
+  const top = document.createElement('div');
+  top.className = 'backlink-top';
+
+  const path = document.createElement('div');
+  path.className = 'backlink-path';
+  path.textContent =
+    breadcrumbs.map((b) => plainPreview(b.text) || 'Home').join(' › ') || 'Home';
+  top.appendChild(path);
+
+  if (unlinkedTitle) {
+    const linkBtn = document.createElement('button');
+    linkBtn.type = 'button';
+    linkBtn.className = 'backlink-link-btn';
+    linkBtn.textContent = 'Link';
+    linkBtn.title = `Convert mention to [[${unlinkedTitle}]]`;
+    linkBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (store.linkMentionInNode(node.id, unlinkedTitle)) {
+        showToast(`Linked mention to [[${unlinkedTitle}]]`);
+      }
+    });
+    top.appendChild(linkBtn);
+  }
+
+  li.appendChild(top);
+
+  const textEl = document.createElement('div');
+  textEl.className = 'backlink-text';
+  renderRichText(textEl, node.text, richTextOpts(''));
+  li.appendChild(textEl);
+
+  if (node.note) {
+    const noteEl = document.createElement('div');
+    noteEl.className = 'backlink-note';
+    renderRichText(noteEl, node.note, richTextOpts(''));
+    li.appendChild(noteEl);
+  }
+
+  return li;
+}
+
+// ==========================================================================
+// Inline [[Wiki-Link]] Fuzzy Suggestion Picker
+// ==========================================================================
+
+function findWikiQueryAtCursor(textarea) {
+  const pos = textarea.selectionStart ?? 0;
+  if (pos !== (textarea.selectionEnd ?? pos)) return null;
+  const before = textarea.value.slice(0, pos);
+  const openIdx = before.lastIndexOf('[[');
+  if (openIdx === -1) return null;
+  const between = before.slice(openIdx + 2);
+  // Abort if already closed or spans multiple lines
+  if (between.includes(']]') || between.includes('\n')) return null;
+  return { startIdx: openIdx, query: between };
+}
+
+function getWikiSuggestions(query, excludeNodeId) {
+  const q = (query || '').trim();
+  const qLower = q.toLowerCase();
+  const candidates = [];
+  const seenLower = new Set();
+
+  // 1. Existing outline nodes
+  for (const node of Object.values(store.state.nodes)) {
+    if (node.id === store.state.rootId || node.id === excludeNodeId) continue;
+    const title = plainPreview(node.text).trim();
+    if (!title) continue;
+    const key = title.toLowerCase();
+    if (seenLower.has(key)) continue;
+    const score = fuzzyMatchScore(q, title);
+    if (score <= 0) continue;
+    seenLower.add(key);
+    candidates.push({
+      kind: 'node',
+      title,
+      nodeId: node.id,
+      sub: store
+        .getBreadcrumbs(node.id)
+        .slice(0, -1)
+        .map((b) => plainPreview(b.text) || 'Home')
+        .join(' › '),
+      badge: 'Node',
+      score,
+    });
+  }
+
+  // 2. Existing [[concept]] references not yet backed by a node (prevents duplicate spellings!)
+  for (const ref of store.getAllWikiReferences()) {
+    const key = ref.title.toLowerCase();
+    if (seenLower.has(key)) continue;
+    const score = fuzzyMatchScore(q, ref.title);
+    if (score <= 0) continue;
+    seenLower.add(key);
+    candidates.push({
+      kind: 'ref',
+      title: ref.title,
+      sub: `Already linked ${ref.count}× (click link to create node)`,
+      badge: 'Existing',
+      score: score - 5,
+    });
+  }
+
+  candidates.sort((a, b) => b.score - a.score || a.title.localeCompare(b.title));
+  const top = candidates.slice(0, 7);
+
+  // 3. Offer creating a new concept if query is non-empty and not an exact match
+  if (q && !seenLower.has(qLower)) {
+    top.push({
+      kind: 'create',
+      title: q,
+      sub: 'Insert link (creates blank node under Concepts when clicked)',
+      badge: '+ New',
+      score: 0,
+    });
+  }
+
+  return top;
+}
+
+function updateWikiPicker(textarea, nodeId, field) {
+  const match = findWikiQueryAtCursor(textarea);
+  if (!match) {
+    closeWikiPicker();
+    return;
+  }
+
+  const items = getWikiSuggestions(match.query, nodeId);
+  if (!items.length) {
+    closeWikiPicker();
+    return;
+  }
+
+  wikiPickerState = {
+    textarea,
+    nodeId,
+    field,
+    startIdx: match.startIdx,
+    query: match.query,
+    items,
+    index: 0,
+  };
+
+  renderWikiPicker(match.query);
+  positionWikiPicker(textarea);
+}
+
+function renderWikiPicker(query) {
+  if (!wikiPickerState) return;
+  el.wikiPicker.textContent = '';
+
+  const hint = document.createElement('div');
+  hint.className = 'wiki-picker-hint';
+  hint.textContent = query ? `Suggestions for “${query}”` : 'Link to existing concept or type a name';
+  el.wikiPicker.appendChild(hint);
+
+  wikiPickerState.items.forEach((item, idx) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `wiki-picker-item${idx === wikiPickerState.index ? ' is-selected' : ''}`;
+    btn.setAttribute('role', 'option');
+    btn.setAttribute('aria-selected', String(idx === wikiPickerState.index));
+
+    const main = document.createElement('div');
+    main.className = 'wiki-picker-main';
+    const title = document.createElement('div');
+    title.className = 'wiki-picker-title';
+    title.textContent = item.kind === 'create' ? `Create “${item.title}”` : item.title;
+    main.appendChild(title);
+    if (item.sub) {
+      const sub = document.createElement('div');
+      sub.className = 'wiki-picker-sub';
+      sub.textContent = item.sub;
+      main.appendChild(sub);
+    }
+
+    const badge = document.createElement('span');
+    badge.className = `wiki-picker-badge${item.kind === 'create' ? ' is-create' : ''}`;
+    badge.textContent = item.badge;
+
+    btn.append(main, badge);
+
+    btn.addEventListener('mousedown', (e) => {
+      // Prevent textarea blur before selection runs
+      e.preventDefault();
+    });
+    btn.addEventListener('mouseenter', () => {
+      if (!wikiPickerState) return;
+      wikiPickerState.index = idx;
+      highlightWikiPicker();
+    });
+    btn.addEventListener('click', () => {
+      acceptWikiSuggestion(item);
+    });
+
+    el.wikiPicker.appendChild(btn);
+  });
+
+  el.wikiPicker.hidden = false;
+}
+
+function highlightWikiPicker() {
+  if (!wikiPickerState) return;
+  const btns = el.wikiPicker.querySelectorAll('.wiki-picker-item');
+  btns.forEach((b, i) => {
+    const active = i === wikiPickerState.index;
+    b.classList.toggle('is-selected', active);
+    b.setAttribute('aria-selected', String(active));
+    if (active) b.scrollIntoView({ block: 'nearest' });
+  });
+}
+
+function positionWikiPicker(textarea) {
+  const rect = textarea.getBoundingClientRect();
+  const pickerW = Math.min(340, window.innerWidth - 24);
+  let left = Math.min(rect.left, window.innerWidth - pickerW - 12);
+  left = Math.max(12, left);
+  const pickerH = el.wikiPicker.offsetHeight || 220;
+  let top = rect.bottom + 6;
+  if (top + pickerH > window.innerHeight - 12 && rect.top - pickerH - 6 > 12) {
+    top = rect.top - pickerH - 6;
+  }
+  el.wikiPicker.style.left = `${left}px`;
+  el.wikiPicker.style.top = `${top}px`;
+}
+
+function acceptWikiSuggestion(item) {
+  if (!wikiPickerState || !item) return;
+  const { textarea, nodeId, field, startIdx } = wikiPickerState;
+  const cursor = textarea.selectionStart ?? textarea.value.length;
+  const before = textarea.value.slice(0, startIdx);
+  let after = textarea.value.slice(cursor);
+  // Consume an immediately following auto-closed `]]` if present
+  if (after.startsWith(']]')) after = after.slice(2);
+
+  const insertion = `[[${item.title}]]`;
+  const needsSpace = after.length === 0 || !/^\s/.test(after);
+  const nextVal = `${before}${insertion}${needsSpace ? ' ' : ''}${after}`;
+  const nextCaret = before.length + insertion.length + (needsSpace ? 1 : 0);
+
+  textarea.value = nextVal;
+  textarea.setSelectionRange(nextCaret, nextCaret);
+  if (field === 'note') {
+    store.updateNote(nodeId, nextVal);
+  } else {
+    store.updateText(nodeId, nextVal);
+  }
+  autoResizeTextarea(textarea);
+  closeWikiPicker();
+  textarea.focus();
+}
+
+function closeWikiPicker() {
+  wikiPickerState = null;
+  if (el.wikiPicker) el.wikiPicker.hidden = true;
+}
+
+function handleWikiPickerKeydown(e) {
+  if (!wikiPickerState || el.wikiPicker.hidden) return false;
+  const count = wikiPickerState.items.length;
+  if (!count) return false;
+
+  if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    wikiPickerState.index = (wikiPickerState.index + 1) % count;
+    highlightWikiPicker();
+    return true;
+  }
+  if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    wikiPickerState.index = (wikiPickerState.index - 1 + count) % count;
+    highlightWikiPicker();
+    return true;
+  }
+  if (e.key === 'Enter' || e.key === 'Tab') {
+    e.preventDefault();
+    acceptWikiSuggestion(wikiPickerState.items[wikiPickerState.index]);
+    return true;
+  }
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    closeWikiPicker();
+    return true;
+  }
+  return false;
 }
 
 function renderBreadcrumbs() {
@@ -738,10 +1112,7 @@ function buildNodeElement(nodeId, hideCompleted, search) {
   const textView = document.createElement('div');
   textView.className = `node-text-view${node.text ? '' : ' is-placeholder'}`;
   if (node.text) {
-    renderRichText(textView, node.text, {
-      query: search?.query || '',
-      onTagClick: (tag) => setSearchQuery(tag),
-    });
+    renderRichText(textView, node.text, richTextOpts(search?.query || ''));
   } else {
     textView.textContent = ' ';
   }
@@ -766,15 +1137,13 @@ function buildNodeElement(nodeId, hideCompleted, search) {
   });
 
   textInput.addEventListener('blur', () => {
+    closeWikiPicker();
     row.classList.remove('is-editing');
     const latest = store.getNode(nodeId);
     if (latest) {
       textView.className = `node-text-view${latest.text ? '' : ' is-placeholder'}`;
       if (latest.text) {
-        renderRichText(textView, latest.text, {
-          query: searchQuery.trim(),
-          onTagClick: (tag) => setSearchQuery(tag),
-        });
+        renderRichText(textView, latest.text, richTextOpts(searchQuery.trim()));
       } else {
         textView.textContent = ' ';
       }
@@ -792,6 +1161,17 @@ function buildNodeElement(nodeId, hideCompleted, search) {
     }
     store.updateText(nodeId, textInput.value);
     autoResizeTextarea(textInput);
+    updateWikiPicker(textInput, nodeId, 'text');
+  });
+
+  textInput.addEventListener('keyup', (e) => {
+    if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) {
+      updateWikiPicker(textInput, nodeId, 'text');
+    }
+  });
+
+  textInput.addEventListener('click', () => {
+    updateWikiPicker(textInput, nodeId, 'text');
   });
 
   textInput.addEventListener('keydown', (e) => handleTextKeydown(e, nodeId, textInput));
@@ -810,10 +1190,7 @@ function buildNodeElement(nodeId, hideCompleted, search) {
   const noteView = document.createElement('div');
   noteView.className = 'node-note-view';
   if (node.note) {
-    renderRichText(noteView, node.note, {
-      query: search?.query || '',
-      onTagClick: (tag) => setSearchQuery(tag),
-    });
+    renderRichText(noteView, node.note, richTextOpts(search?.query || ''));
   }
 
   const noteInput = document.createElement('textarea');
@@ -840,16 +1217,14 @@ function buildNodeElement(nodeId, hideCompleted, search) {
   });
 
   noteInput.addEventListener('blur', () => {
+    closeWikiPicker();
     noteWrap.classList.remove('is-editing-note');
     const latest = store.getNode(nodeId);
     if (!latest || !latest.note.trim()) {
       if (latest && latest.note !== '') store.updateNote(nodeId, '');
       noteWrap.hidden = true;
     } else {
-      renderRichText(noteView, latest.note, {
-        query: searchQuery.trim(),
-        onTagClick: (tag) => setSearchQuery(tag),
-      });
+      renderRichText(noteView, latest.note, richTextOpts(searchQuery.trim()));
     }
     setTimeout(updateMobileToolbar, 120);
   });
@@ -857,9 +1232,11 @@ function buildNodeElement(nodeId, hideCompleted, search) {
   noteInput.addEventListener('input', () => {
     store.updateNote(nodeId, noteInput.value);
     autoResizeTextarea(noteInput);
+    updateWikiPicker(noteInput, nodeId, 'note');
   });
 
   noteInput.addEventListener('keydown', (e) => {
+    if (handleWikiPickerKeydown(e)) return;
     if (e.key === 'Escape' || (e.key === 'Enter' && (e.metaKey || e.ctrlKey))) {
       e.preventDefault();
       focusNodeField(nodeId, 'text', 'end');
@@ -992,6 +1369,7 @@ function getRenderedNodeOrder() {
 // ==========================================================================
 
 function handleTextKeydown(e, nodeId, input) {
+  if (handleWikiPickerKeydown(e)) return;
   const mod = e.metaKey || e.ctrlKey;
 
   // Enter: split bullet (Shift+Enter -> add/edit note, Cmd/Ctrl+Enter -> complete)
@@ -1954,9 +2332,10 @@ window.addEventListener('resize', () => {
   }
 });
 
-// Close context menu when scrolling canvas
+// Close context menu and wiki picker when scrolling canvas
 el.scrollContainer.addEventListener('scroll', () => {
   if (!el.nodeMenu.hidden) closeNodeMenu();
+  if (wikiPickerState) closeWikiPicker();
 }, { passive: true });
 
 // Auto-sync when tab becomes visible or device comes back online

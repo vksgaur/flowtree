@@ -9,6 +9,7 @@ A fast, minimalist, local-first personal outliner inspired by Workflowy. Zero bu
 - **Keyboard-first editing** — split with `Enter`, indent/outdent with `Tab` / `Shift+Tab`, reorder with `Alt+Shift+↑/↓`, notes with `Shift+Enter`, complete with `⌘/Ctrl+Enter`, delete/merge with `Backspace`, and full Undo/Redo (`⌘/Ctrl+Z`)
 - **Drag and drop** any bullet dot to reorder or nest items under another bullet
 - **Rich inline formatting** — clickable `#tags`, `@mentions`, URLs, `**bold**`, `*italic*`, `` `code` ``, and `~~strikethrough~~` (safely rendered without HTML injection)
+- **`[[Wiki-Links]]` & Backlinks** — type `[[` for typo-tolerant fuzzy suggestions across existing nodes & previously referenced concepts (preventing duplicate spellings); click any link to jump to or auto-create a blank concept node under `Concepts`, and view **Linked references** & **Unlinked mentions** at the bottom of any zoomed node
 - **Instant search & tag filtering** with match highlighting and ancestor context preserved
 - **Quick Jump / Command Palette** (`⌘/Ctrl+K`) to jump to any bullet or run workspace commands
 - **Starred pins & live `#tags` sidebar**

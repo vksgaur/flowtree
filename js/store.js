@@ -1,5 +1,7 @@
 // FlowTree — Normalized Tree Store, Persistence & Undo/Redo
 
+import { plainPreview, extractWikiLinks } from './parser.js';
+
 export const STORAGE_KEY = 'flowtree.data.v1';
 export const SYNC_TOKEN_KEY = 'flowtree.github.token';
 
@@ -876,5 +878,171 @@ export class OutlineStore {
     };
     walk(zoomId);
     return result;
+  }
+
+  /**
+   * Finds the first non-root node whose clean plain-text title matches `title` (case-insensitive).
+   */
+  findNodeByTitle(title) {
+    const target = (title || '').trim().toLowerCase();
+    if (!target) return null;
+    for (const node of Object.values(this.state.nodes)) {
+      if (node.id === this.state.rootId) continue;
+      if (plainPreview(node.text).toLowerCase() === target) {
+        return node;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Returns the top-level "Concepts" container node, creating it under root if needed.
+   */
+  ensureConceptsFolder() {
+    const root = this.getRoot();
+    if (!root) return null;
+    for (const cid of root.children) {
+      const child = this.getNode(cid);
+      if (child && plainPreview(child.text).toLowerCase() === 'concepts') {
+        return child;
+      }
+    }
+    return this.insertChild(root.id, root.children.length, 'Concepts', {
+      note: 'Reference nodes created from wiki-links.',
+    });
+  }
+
+  /**
+   * Opens an existing node matching `title` or creates a new blank node under "Concepts".
+   * Returns `{ node, created }`.
+   */
+  openOrCreateConcept(title) {
+    const clean = (title || '').trim();
+    if (!clean) return null;
+    const existing = this.findNodeByTitle(clean);
+    if (existing) return { node: existing, created: false };
+
+    const folder = this.ensureConceptsFolder();
+    if (!folder) return null;
+    const created = this.insertChild(folder.id, folder.children.length, clean);
+    return { node: created, created: true };
+  }
+
+  /**
+   * Returns every unique `[[wiki-link]]` reference mentioned across all nodes, with counts.
+   */
+  getAllWikiReferences() {
+    const map = new Map(); // lower -> { title, count }
+    for (const node of Object.values(this.state.nodes)) {
+      if (node.id === this.state.rootId) continue;
+      const refs = [...extractWikiLinks(node.text), ...extractWikiLinks(node.note)];
+      const seenInNode = new Set();
+      for (const title of refs) {
+        const key = title.toLowerCase();
+        if (!map.has(key)) map.set(key, { title, count: 0 });
+        if (!seenInNode.has(key)) {
+          seenInNode.add(key);
+          map.get(key).count += 1;
+        }
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => b.count - a.count || a.title.localeCompare(b.title));
+  }
+
+  /**
+   * Returns all nodes referencing `targetNodeId` via `[[Target Title]]`.
+   */
+  getBacklinks(targetNodeId) {
+    const target = this.getNode(targetNodeId);
+    if (!target || target.id === this.state.rootId) return [];
+    const targetTitle = plainPreview(target.text).toLowerCase();
+    if (!targetTitle) return [];
+
+    const results = [];
+    for (const node of Object.values(this.state.nodes)) {
+      if (node.id === this.state.rootId || node.id === targetNodeId) continue;
+      const refs = [...extractWikiLinks(node.text), ...extractWikiLinks(node.note)];
+      if (refs.some((r) => r.toLowerCase() === targetTitle)) {
+        results.push({
+          node,
+          breadcrumbs: this.getBreadcrumbs(node.id).slice(0, -1),
+        });
+      }
+    }
+    return results.sort((a, b) => (b.node.updatedAt || 0) - (a.node.updatedAt || 0));
+  }
+
+  /**
+   * Finds plain-text mentions of `targetNodeId`'s title (4+ chars) outside `[[...]]` links.
+   */
+  getUnlinkedMentions(targetNodeId) {
+    const target = this.getNode(targetNodeId);
+    if (!target || target.id === this.state.rootId) return [];
+    const title = plainPreview(target.text).trim();
+    if (title.length < 4) return [];
+
+    const escaped = title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`(?<![\\w\\[])(${escaped})(?![\\w\\]])`, 'i');
+    const titleLower = title.toLowerCase();
+
+    const results = [];
+    for (const node of Object.values(this.state.nodes)) {
+      if (node.id === this.state.rootId || node.id === targetNodeId) continue;
+      const refs = [...extractWikiLinks(node.text), ...extractWikiLinks(node.note)];
+      if (refs.some((r) => r.toLowerCase() === titleLower)) continue;
+      // Strip existing [[...]] spans before checking plain-text mentions
+      const stripped = `${node.text}\n${node.note}`.replace(/\[\[[^\]\n]+\]\]/g, ' ');
+      if (re.test(stripped)) {
+        results.push({
+          node,
+          breadcrumbs: this.getBreadcrumbs(node.id).slice(0, -1),
+        });
+      }
+    }
+    return results.sort((a, b) => (b.node.updatedAt || 0) - (a.node.updatedAt || 0));
+  }
+
+  /**
+   * Wraps the first plain-text mention of `title` inside `nodeId` with `[[title]]`.
+   */
+  linkMentionInNode(nodeId, title) {
+    const node = this.getNode(nodeId);
+    const clean = (title || '').trim();
+    if (!node || !clean) return false;
+    const escaped = clean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`(?<![\\w\\[])(${escaped})(?![\\w\\]])`, 'i');
+
+    const replaceOutsideWiki = (str) => {
+      const parts = str.split(/(\[\[[^\]\n]+\]\])/g);
+      let replaced = false;
+      const next = parts.map((part) => {
+        if (replaced || (part.startsWith('[[') && part.endsWith(']]'))) return part;
+        if (re.test(part)) {
+          replaced = true;
+          return part.replace(re, `[[${clean}]]`);
+        }
+        return part;
+      });
+      return { text: next.join(''), replaced };
+    };
+
+    const inText = replaceOutsideWiki(node.text);
+    if (inText.replaced) {
+      this.pushUndo();
+      node.text = inText.text;
+      node.updatedAt = Date.now();
+      this.emit({ type: 'text', nodeId });
+      return true;
+    }
+
+    const inNote = replaceOutsideWiki(node.note);
+    if (inNote.replaced) {
+      this.pushUndo();
+      node.note = inNote.text;
+      node.updatedAt = Date.now();
+      this.emit({ type: 'note', nodeId });
+      return true;
+    }
+    return false;
   }
 }

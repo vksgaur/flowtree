@@ -157,6 +157,19 @@
             <span class="plus-glyph" aria-hidden="true">+</span>
             <span>Add bullet</span>
           </button>
+
+          <!-- Backlinks & Unlinked Mentions Panel -->
+          <section id="backlinks-section" class="backlinks-section" aria-label="Backlinks" hidden>
+            <div class="backlinks-header">
+              <span id="backlinks-title" class="backlinks-title">Linked references</span>
+            </div>
+            <ul id="backlinks-list" class="backlinks-list"></ul>
+
+            <details id="unlinked-details" class="unlinked-details" hidden>
+              <summary id="unlinked-summary" class="unlinked-summary">Unlinked mentions</summary>
+              <ul id="unlinked-list" class="backlinks-list"></ul>
+            </details>
+          </section>
         </div>
       </div>
 
@@ -185,6 +198,9 @@
     <div class="menu-sep"></div>
     <button role="menuitem" data-menu="delete" type="button" class="danger">Delete <kbd>⌫</kbd></button>
   </div>
+
+  <!-- Inline [[Wiki-Link]] Suggestion Popover -->
+  <div id="wiki-picker" class="wiki-picker" role="listbox" aria-label="Link to concept" hidden></div>
 
   <!-- Command Palette Dialog -->
   <dialog id="palette-dialog" class="dialog palette-dialog" aria-label="Quick jump and commands">
@@ -345,8 +361,8 @@
           <div><dt>Toggle sidebar</dt><dd><kbd>⌘</kbd> <kbd>\</kbd></dd></div>
           <div><dt>Show shortcuts</dt><dd><kbd>?</kbd></dd></div>
         </dl>
-        <h3 style="margin-top: 1.25rem;">Inline formatting</h3>
-        <p class="muted">Type <code>#tag</code>, <code>@person</code>, <code>**bold**</code>, <code>*italic*</code>, <code>`code`</code>, <code>~~strike~~</code>, or paste any <code>https://</code> link.</p>
+        <h3 style="margin-top: 1.25rem;">Inline formatting &amp; links</h3>
+        <p class="muted">Type <code>[[Concept]]</code> to link/create reference nodes with fuzzy suggestions &amp; backlinks. Also supports <code>#tag</code>, <code>@person</code>, <code>**bold**</code>, <code>*italic*</code>, <code>`code`</code>, <code>~~strike~~</code>, and <code>https://</code> links.</p>
       </div>
     </div>
   </dialog>
