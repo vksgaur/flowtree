@@ -118,7 +118,6 @@ let syncTimer = null;
 let sidebarRefreshTimer = null;
 let paletteIndex = 0;
 let paletteItems = [];
-let pendingFocus = null; // { nodeId, field: 'text' | 'note', caret?: number | 'end' }
 let syncInFlight = false;
 let syncStatusKind = 'idle'; // 'idle' | 'syncing' | 'synced' | 'dirty' | 'offline' | 'error'
 let syncErrorText = '';
@@ -465,7 +464,7 @@ function renderZoomHeader() {
         focusNodeField(firstId, 'text', 0);
       } else {
         const created = store.insertChild(zoomNode.id, 0, '');
-        if (created) pendingFocus = { nodeId: created.id, field: 'text', caret: 0 };
+        if (created) focusNodeField(created.id, 'text', 0);
       }
     } else if (e.key === 'ArrowDown') {
       const visible = getRenderedNodeOrder();
@@ -614,15 +613,6 @@ function renderTree() {
     }
   } else {
     el.emptyState.hidden = true;
-  }
-
-  // Apply pending focus after full render
-  if (pendingFocus) {
-    const target = pendingFocus;
-    pendingFocus = null;
-    requestAnimationFrame(() => {
-      focusNodeField(target.nodeId, target.field, target.caret);
-    });
   }
 }
 
@@ -1008,8 +998,9 @@ function handleTextKeydown(e, nodeId, input) {
   if (e.key === 'Enter') {
     e.preventDefault();
     if (mod) {
+      const caret = input.selectionStart ?? 'end';
       store.toggleComplete(nodeId);
-      pendingFocus = { nodeId, field: 'text', caret: input.selectionStart ?? 'end' };
+      focusNodeField(nodeId, 'text', caret);
       return;
     }
     if (e.shiftKey) {
@@ -1019,7 +1010,7 @@ function handleTextKeydown(e, nodeId, input) {
     const caret = input.selectionStart ?? input.value.length;
     const newId = store.splitNode(nodeId, caret);
     if (newId) {
-      pendingFocus = { nodeId: newId, field: 'text', caret: 0 };
+      focusNodeField(newId, 'text', 0);
     }
     return;
   }
@@ -1030,7 +1021,7 @@ function handleTextKeydown(e, nodeId, input) {
     const caret = input.selectionStart ?? 0;
     const changed = e.shiftKey ? store.outdent(nodeId) : store.indent(nodeId);
     if (changed) {
-      pendingFocus = { nodeId, field: 'text', caret };
+      focusNodeField(nodeId, 'text', caret);
     }
     return;
   }
@@ -1048,9 +1039,9 @@ function handleTextKeydown(e, nodeId, input) {
       e.preventDefault();
       store.deleteSubtree(nodeId);
       if (prevId) {
-        pendingFocus = { nodeId: prevId, field: 'text', caret: 'end' };
+        focusNodeField(prevId, 'text', 'end');
       } else if (nextId) {
-        pendingFocus = { nodeId: nextId, field: 'text', caret: 0 };
+        focusNodeField(nextId, 'text', 0);
       }
       return;
     }
@@ -1059,7 +1050,7 @@ function handleTextKeydown(e, nodeId, input) {
       const merged = store.mergeWithPrevious(nodeId, prevId);
       if (merged) {
         e.preventDefault();
-        pendingFocus = { nodeId: merged.focusId, field: 'text', caret: merged.caret };
+        focusNodeField(merged.focusId, 'text', merged.caret);
       }
     }
     return;
@@ -1070,7 +1061,7 @@ function handleTextKeydown(e, nodeId, input) {
     e.preventDefault();
     const caret = input.selectionStart ?? 0;
     const moved = store.moveSibling(nodeId, e.key === 'ArrowUp' ? -1 : 1);
-    if (moved) pendingFocus = { nodeId, field: 'text', caret };
+    if (moved) focusNodeField(nodeId, 'text', caret);
     return;
   }
 
@@ -1121,8 +1112,9 @@ function handleTextKeydown(e, nodeId, input) {
     e.preventDefault();
     const node = store.getNode(nodeId);
     if (node && node.children.length > 0) {
+      const caret = input.selectionStart ?? 0;
       store.toggleCollapse(nodeId);
-      pendingFocus = { nodeId, field: 'text', caret: input.selectionStart ?? 0 };
+      focusNodeField(nodeId, 'text', caret);
     }
     return;
   }
@@ -1192,7 +1184,7 @@ el.nodeMenu.addEventListener('click', async (e) => {
       break;
     case 'duplicate': {
       const dupId = store.duplicateSubtree(id);
-      if (dupId) pendingFocus = { nodeId: dupId, field: 'text', caret: 'end' };
+      if (dupId) focusNodeField(dupId, 'text', 'end');
       break;
     }
     case 'copy-md': {
@@ -1591,13 +1583,16 @@ async function performSync({ silent = false, source = 'manual' } = {}) {
 
     if (result.state && result.localChanged) {
       const prevActive = activeNodeId;
-      const prevSel =
-        document.activeElement?.classList?.contains('node-text-input')
-          ? document.activeElement.selectionStart
+      const activeEl = document.activeElement;
+      const prevField = activeEl?.classList?.contains('node-note-input')
+        ? 'note'
+        : activeEl?.classList?.contains('node-text-input')
+          ? 'text'
           : null;
+      const prevSel = prevField ? activeEl.selectionStart : null;
       store.replaceAllNodes(result.state, { skipSync: true });
-      if (prevActive && store.getNode(prevActive) && prevSel !== null) {
-        pendingFocus = { nodeId: prevActive, field: 'text', caret: prevSel };
+      if (prevActive && store.getNode(prevActive) && prevField && prevSel !== null) {
+        focusNodeField(prevActive, prevField, prevSel);
       }
     }
 
@@ -1795,16 +1790,16 @@ el.mobileToolbar.addEventListener('click', (e) => {
 
   switch (action) {
     case 'indent':
-      if (store.indent(id)) pendingFocus = { nodeId: id, field: 'text', caret: 'end' };
+      if (store.indent(id)) focusNodeField(id, 'text', 'end');
       break;
     case 'outdent':
-      if (store.outdent(id)) pendingFocus = { nodeId: id, field: 'text', caret: 'end' };
+      if (store.outdent(id)) focusNodeField(id, 'text', 'end');
       break;
     case 'move-up':
-      if (store.moveSibling(id, -1)) pendingFocus = { nodeId: id, field: 'text', caret: 'end' };
+      if (store.moveSibling(id, -1)) focusNodeField(id, 'text', 'end');
       break;
     case 'move-down':
-      if (store.moveSibling(id, 1)) pendingFocus = { nodeId: id, field: 'text', caret: 'end' };
+      if (store.moveSibling(id, 1)) focusNodeField(id, 'text', 'end');
       break;
     case 'note':
       focusNodeField(id, 'note', 'end');
@@ -1870,7 +1865,7 @@ el.collapseAllBtn.addEventListener('click', () => {
 el.addRootItemBtn.addEventListener('click', () => {
   const zoomNode = store.getZoomNode();
   const created = store.insertChild(zoomNode.id, zoomNode.children.length, '');
-  if (created) pendingFocus = { nodeId: created.id, field: 'text', caret: 0 };
+  if (created) focusNodeField(created.id, 'text', 0);
 });
 
 document.addEventListener('click', (e) => {

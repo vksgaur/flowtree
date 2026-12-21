@@ -398,8 +398,16 @@ export class OutlineStore {
   }
 
   updateSettings(patch, skipSync = true) {
-    Object.assign(this.state.settings, patch);
-    this.emit({ type: 'settings', skipSync });
+    let changed = false;
+    for (const [k, v] of Object.entries(patch)) {
+      if (this.state.settings[k] !== v) {
+        this.state.settings[k] = v;
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.emit({ type: 'settings', skipSync });
+    }
   }
 
   updateText(id, text) {
