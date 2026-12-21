@@ -2610,15 +2610,114 @@ code {
   border-radius: 3px;
 }
 
-.node-row.is-highlighted {
+.node-row.is-highlighted,
+.node-row.is-hl-yellow {
   background: rgba(254, 240, 138, 0.36);
   box-shadow: -3px 0 0 #eab308;
   padding-right: 6px;
 }
 
-:root[data-theme="dark"] .node-row.is-highlighted {
+.node-row.is-hl-green {
+  background: rgba(167, 243, 208, 0.36);
+  box-shadow: -3px 0 0 #10b981;
+  padding-right: 6px;
+}
+
+.node-row.is-hl-red {
+  background: rgba(254, 202, 202, 0.38);
+  box-shadow: -3px 0 0 #ef4444;
+  padding-right: 6px;
+}
+
+.node-row.is-hl-blue {
+  background: rgba(191, 219, 254, 0.42);
+  box-shadow: -3px 0 0 #3b82f6;
+  padding-right: 6px;
+}
+
+:root[data-theme="dark"] .node-row.is-highlighted,
+:root[data-theme="dark"] .node-row.is-hl-yellow {
   background: rgba(250, 204, 21, 0.14);
   box-shadow: -3px 0 0 #facc15;
+}
+
+:root[data-theme="dark"] .node-row.is-hl-green {
+  background: rgba(52, 211, 153, 0.14);
+  box-shadow: -3px 0 0 #34d399;
+}
+
+:root[data-theme="dark"] .node-row.is-hl-red {
+  background: rgba(248, 113, 113, 0.15);
+  box-shadow: -3px 0 0 #f87171;
+}
+
+:root[data-theme="dark"] .node-row.is-hl-blue {
+  background: rgba(96, 165, 250, 0.15);
+  box-shadow: -3px 0 0 #60a5fa;
+}
+
+/* Right-Click Highlight Color Swatches */
+.menu-highlight-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+}
+
+.menu-highlight-label {
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.menu-swatches {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.node-menu .hl-swatch {
+  width: 19px;
+  height: 19px;
+  min-width: 19px;
+  padding: 0;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid rgba(0, 0, 0, 0.12);
+  transition: transform 110ms ease, box-shadow 110ms ease;
+}
+
+.node-menu .hl-swatch:hover {
+  transform: scale(1.16);
+}
+
+.node-menu .hl-swatch.is-active {
+  box-shadow: 0 0 0 2px var(--bg-elevated), 0 0 0 3.5px var(--accent);
+}
+
+.node-menu .hl-swatch.is-yellow {
+  background: #fde047;
+}
+
+.node-menu .hl-swatch.is-green {
+  background: #6ee7b7;
+}
+
+.node-menu .hl-swatch.is-red {
+  background: #fca5a5;
+}
+
+.node-menu .hl-swatch.is-blue {
+  background: #93c5fd;
+}
+
+.node-menu .hl-swatch.is-clear {
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1;
 }
 
 .format-bar {

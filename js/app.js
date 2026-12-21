@@ -102,7 +102,6 @@ const el = {
   nodeMenu: document.getElementById('node-menu'),
   menuStarLabel: document.getElementById('menu-star-label'),
   menuCompleteLabel: document.getElementById('menu-complete-label'),
-  menuHighlightLabel: document.getElementById('menu-highlight-label'),
   formatBar: document.getElementById('format-bar'),
 
   paletteDialog: document.getElementById('palette-dialog'),
@@ -1751,7 +1750,8 @@ function buildNodeElement(nodeId, hideCompleted, search) {
   const row = document.createElement('div');
   row.className = 'node-row';
   if (node.completed) row.classList.add('is-completed');
-  if (node.highlighted) row.classList.add('is-highlighted');
+  const hlColor = node.highlightColor || (node.highlighted ? 'yellow' : '');
+  if (hlColor) row.classList.add(`is-hl-${hlColor}`);
   if (search?.directHits.has(nodeId)) row.classList.add('is-search-match');
 
   // Custom right-click menu on any bullet row (hold Shift or select text in input for native browser menu)
@@ -2332,8 +2332,9 @@ function openNodeMenu(nodeId, anchorEl, coords = null) {
   menuNodeId = nodeId;
   el.menuStarLabel.textContent = node.starred ? 'Unstar item' : 'Star item';
   el.menuCompleteLabel.textContent = node.completed ? 'Uncheck item' : 'Mark complete / strike off';
-  if (el.menuHighlightLabel) {
-    el.menuHighlightLabel.textContent = node.highlighted ? 'Remove highlight' : 'Highlight bullet';
+  const currentHl = node.highlightColor || (node.highlighted ? 'yellow' : '');
+  for (const sw of el.nodeMenu.querySelectorAll('.hl-swatch')) {
+    sw.classList.toggle('is-active', sw.dataset.hlColor === currentHl && currentHl !== '');
   }
 
   const row = anchorEl?.closest ? anchorEl.closest('.node-row') : null;
@@ -2372,6 +2373,14 @@ function closeNodeMenu() {
 }
 
 el.nodeMenu.addEventListener('click', async (e) => {
+  const swatch = e.target.closest('button[data-hl-color]');
+  if (swatch && menuNodeId) {
+    const id = menuNodeId;
+    const color = swatch.dataset.hlColor;
+    closeNodeMenu();
+    store.setHighlightColor(id, color);
+    return;
+  }
   const btn = e.target.closest('button[data-menu]');
   if (!btn || !menuNodeId) return;
   const action = btn.dataset.menu;

@@ -219,7 +219,16 @@
   <!-- Node Context Popover (⋯ button & right-click on any bullet) -->
   <div id="node-menu" class="node-menu" role="menu" hidden>
     <button role="menuitem" data-menu="complete" type="button" id="menu-complete-label">Mark complete / strike off <kbd>⌘↵</kbd></button>
-    <button role="menuitem" data-menu="highlight" type="button" id="menu-highlight-label">Highlight bullet</button>
+    <div class="menu-highlight-row" role="group" aria-label="Highlight color">
+      <span class="menu-highlight-label">Highlight</span>
+      <div class="menu-swatches">
+        <button type="button" class="hl-swatch is-yellow" data-hl-color="yellow" title="Yellow — Important" aria-label="Highlight yellow"></button>
+        <button type="button" class="hl-swatch is-green" data-hl-color="green" title="Green — OK / Verified" aria-label="Highlight green"></button>
+        <button type="button" class="hl-swatch is-red" data-hl-color="red" title="Red — Flagged / Issue" aria-label="Highlight red"></button>
+        <button type="button" class="hl-swatch is-blue" data-hl-color="blue" title="Blue — Info / Reference" aria-label="Highlight blue"></button>
+        <button type="button" class="hl-swatch is-clear" data-hl-color="" title="Clear highlight" aria-label="Clear highlight">×</button>
+      </div>
+    </div>
     <button role="menuitem" data-menu="star" type="button" id="menu-star-label">Star item</button>
     <button role="menuitem" data-menu="note" type="button">Add / edit note <kbd>⇧↵</kbd></button>
     <div class="menu-sep"></div>

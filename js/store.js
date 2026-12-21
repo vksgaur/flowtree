@@ -37,6 +37,7 @@ export function createNode(text = '', overrides = {}) {
     completed: false,
     starred: false,
     highlighted: false,
+    highlightColor: '',
     createdAt: now,
     updatedAt: now,
     ...overrides,
@@ -176,8 +177,15 @@ export function normalizeState(raw) {
   const rootId = typeof raw.rootId === 'string' && raw.nodes[raw.rootId] ? raw.rootId : 'root';
   const nodes = {};
 
+  const validHighlightColors = new Set(['yellow', 'green', 'red', 'blue']);
   for (const [id, item] of Object.entries(raw.nodes)) {
     if (!item || typeof item !== 'object') continue;
+    const rawColor = typeof item.highlightColor === 'string' ? item.highlightColor : '';
+    const highlightColor = validHighlightColors.has(rawColor)
+      ? rawColor
+      : item.highlighted
+        ? 'yellow'
+        : '';
     nodes[id] = {
       id,
       text: typeof item.text === 'string' ? item.text : '',
@@ -186,7 +194,8 @@ export function normalizeState(raw) {
       collapsed: Boolean(item.collapsed),
       completed: Boolean(item.completed),
       starred: Boolean(item.starred),
-      highlighted: Boolean(item.highlighted),
+      highlighted: Boolean(highlightColor),
+      highlightColor,
       createdAt: typeof item.createdAt === 'number' ? item.createdAt : Date.now(),
       updatedAt: typeof item.updatedAt === 'number' ? item.updatedAt : Date.now(),
     };
@@ -500,13 +509,24 @@ export class OutlineStore {
     this.emit({ type: 'star', nodeId: id });
   }
 
+  setHighlightColor(id, color) {
+    const node = this.getNode(id);
+    if (!node || id === this.state.rootId) return;
+    const valid = new Set(['', 'yellow', 'green', 'red', 'blue']);
+    const target = valid.has(color) ? color : '';
+    const next = target && node.highlightColor === target ? '' : target;
+    if (node.highlightColor === next && node.highlighted === Boolean(next)) return;
+    this.pushUndo();
+    node.highlightColor = next;
+    node.highlighted = Boolean(next);
+    node.updatedAt = Date.now();
+    this.emit({ type: 'highlight', nodeId: id });
+  }
+
   toggleHighlight(id) {
     const node = this.getNode(id);
     if (!node || id === this.state.rootId) return;
-    this.pushUndo();
-    node.highlighted = !node.highlighted;
-    node.updatedAt = Date.now();
-    this.emit({ type: 'highlight', nodeId: id });
+    this.setHighlightColor(id, node.highlightColor ? '' : 'yellow');
   }
 
   insertChild(parentId, index, text = '', overrides = {}) {

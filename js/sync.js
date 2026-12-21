@@ -105,7 +105,7 @@ export function contentFingerprint(state) {
   const walk = (id) => {
     const n = state.nodes[id];
     if (!n) return null;
-    return [n.id, n.text, n.note, n.collapsed ? 1 : 0, n.completed ? 1 : 0, n.starred ? 1 : 0, n.highlighted ? 1 : 0, n.children.map(walk)];
+    return [n.id, n.text, n.note, n.collapsed ? 1 : 0, n.completed ? 1 : 0, n.starred ? 1 : 0, n.highlightColor || (n.highlighted ? 'yellow' : ''), n.children.map(walk)];
   };
   const delKeys = Object.keys(state.deletedNodes || {}).sort();
   return JSON.stringify({ t: walk(root.id), d: delKeys });
