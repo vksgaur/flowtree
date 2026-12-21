@@ -2205,3 +2205,77 @@ code {
     break-inside: avoid;
   }
 }
+
+/* ==========================================================================
+   Reading Density Modes & Named Doc Links
+   ========================================================================== */
+
+.density-btn {
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+
+.sidebar-mention-at {
+  color: var(--text-mention);
+  font-weight: 600;
+  font-size: 13px;
+  flex-shrink: 0;
+}
+
+.inline-named-link.is-doc {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: 5px;
+  text-decoration: none;
+  background: var(--bg-active);
+}
+
+.inline-named-link.is-doc:hover {
+  background: var(--bg-tag-hover);
+}
+
+.doc-link-glyph {
+  font-size: 0.88em;
+}
+
+:root[data-density="compact"] .node-text-view,
+:root[data-density="compact"] .node-text-input {
+  font-size: 14px;
+  line-height: 1.42;
+  min-height: 21px;
+}
+
+:root[data-density="compact"] .node-row {
+  padding: 1.5px 0;
+}
+
+:root[data-density="compact"] .node-controls,
+:root[data-density="compact"] .node-actions {
+  height: 21px;
+}
+
+:root[data-density="compact"] .document-column {
+  max-width: 820px;
+}
+
+:root[data-density="comfortable"] .node-text-view,
+:root[data-density="comfortable"] .node-text-input {
+  font-size: 16.5px;
+  line-height: 1.65;
+  min-height: 27px;
+}
+
+:root[data-density="comfortable"] .node-row {
+  padding: 5px 0;
+}
+
+:root[data-density="comfortable"] .node-controls,
+:root[data-density="comfortable"] .node-actions {
+  height: 27px;
+}
+
+:root[data-density="comfortable"] .document-column {
+  max-width: 720px;
+}

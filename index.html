@@ -65,6 +65,11 @@
           <ul id="upcoming-list" class="sidebar-list" aria-label="Upcoming due dates"></ul>
         </div>
 
+        <div class="nav-section" id="recent-section" hidden>
+          <div class="nav-section-label">Recent</div>
+          <ul id="recent-list" class="sidebar-list" aria-label="Recent pages"></ul>
+        </div>
+
         <div class="nav-section" id="starred-section">
           <div class="nav-section-label">Starred</div>
           <ul id="starred-list" class="sidebar-list" aria-label="Starred nodes"></ul>
@@ -75,6 +80,11 @@
           <div class="nav-section-label">Tags</div>
           <ul id="tags-list" class="sidebar-list" aria-label="Tags"></ul>
           <p id="tags-empty" class="sidebar-empty">Use #tags in any bullet to organize.</p>
+        </div>
+
+        <div class="nav-section" id="mentions-section" hidden>
+          <div class="nav-section-label">People / @</div>
+          <ul id="mentions-list" class="sidebar-list" aria-label="Mentions"></ul>
         </div>
       </nav>
 
@@ -98,6 +108,7 @@
             <button id="theme-toggle-btn" class="icon-btn" type="button" title="Switch theme" aria-label="Switch theme">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
             </button>
+            <button id="density-toggle-btn" class="icon-btn density-btn" type="button" title="Reading density: Default" aria-label="Cycle reading density">Aa</button>
             <button id="open-shortcuts-btn" class="icon-btn" type="button" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>
             </button>
@@ -218,6 +229,9 @@
 
   <!-- Inline Slash Command Popover -->
   <div id="slash-picker" class="wiki-picker" role="listbox" aria-label="Insert command" hidden></div>
+
+  <!-- Inline @Mention Suggestion Popover -->
+  <div id="mention-picker" class="wiki-picker" role="listbox" aria-label="Suggest mention" hidden></div>
 
   <!-- Zen / Focus Mode Exit Button -->
   <button id="zen-exit-btn" class="zen-exit-btn" type="button" title="Exit focus mode (⇧⌘F or Esc)">Exit focus mode</button>

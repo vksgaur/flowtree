@@ -2,7 +2,7 @@
 // Supports: https/http URLs, #tags, @mentions, **bold**, *italic*, ~~strike~~, `code`, and search highlighting.
 
 const TOKEN_RE =
-  /(\[\[[^\]\n]+\]\]|`[^`\n]+`|\*\*[^*\n]+\*\*|~~[^~\n]+~~|\*(?!\s)[^*\n]+(?<!\s)\*|https?:\/\/[^\s<>()]+|(?<=^|[\s(])(?:@|\/\/)\d{4}-\d{2}-\d{2}(?=$|[\s).,;:!?])|(?<=^|[\s(])#[a-zA-Z0-9][\w-]*|(?<=^|[\s(])@[a-zA-Z0-9][\w-]*)/g;
+  /(\[\[[^\]\n]+\]\]|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)|`[^`\n]+`|\*\*[^*\n]+\*\*|~~[^~\n]+~~|\*(?!\s)[^*\n]+(?<!\s)\*|https?:\/\/[^\s<>()]+|(?<=^|[\s(])(?:@|\/\/)\d{4}-\d{2}-\d{2}(?=$|[\s).,;:!?])|(?<=^|[\s(])#[a-zA-Z0-9][\w-]*|(?<=^|[\s(])@[a-zA-Z0-9][\w-]*)/g;
 
 const WIKI_RE = /\[\[([^\]\n]+)\]\]/g;
 const DATE_RE = /(?:^|[\s(])((?:@|\/\/)(\d{4}-\d{2}-\d{2}))(?=$|[\s).,;:!?])/g;
@@ -112,6 +112,30 @@ export function renderRichText(
         if (onWikiClick) onWikiClick(target);
       });
       container.appendChild(span);
+    } else if (/^\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)$/.test(token)) {
+      const m = /^\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)$/.exec(token);
+      if (m) {
+        const [, label, href] = m;
+        const isDoc =
+          /\.(pdf|docx?|xlsx?|pptx?|csv)(\?|$|#)/i.test(href) ||
+          /drive\.google\.com|docs\.google\.com|onedrive\.live\.com|sharepoint\.com|dropbox\.com/i.test(href);
+        const a = document.createElement('a');
+        a.className = `inline-link inline-named-link${isDoc ? ' is-doc' : ''}`;
+        a.href = href;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.title = `Open ${href}`;
+        if (isDoc) {
+          const icon = document.createElement('span');
+          icon.className = 'doc-link-glyph';
+          icon.setAttribute('aria-hidden', 'true');
+          icon.textContent = '📄 ';
+          a.appendChild(icon);
+        }
+        appendHighlightedText(a, label, queryLower);
+        a.addEventListener('click', (e) => e.stopPropagation());
+        container.appendChild(a);
+      }
     } else if (token.startsWith('`') && token.endsWith('`') && token.length >= 2) {
       const el = document.createElement('code');
       el.className = 'inline-code';
@@ -212,6 +236,7 @@ export function plainPreview(text) {
   if (!text) return '';
   return text
     .replace(/\[\[([^\]\n]+)\]\]/g, '$1')
+    .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '$1')
     .replace(/\*\*([^*]+)\*\*/g, '$1')
     .replace(/~~([^~]+)~~/g, '$1')
     .replace(/\*([^*]+)\*/g, '$1')

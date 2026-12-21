@@ -45,8 +45,10 @@ export function createNode(text = '', overrides = {}) {
 export function defaultSettings() {
   return {
     theme: 'system', // 'system' | 'light' | 'dark'
+    density: 'default', // 'compact' | 'default' | 'comfortable'
     hideCompleted: false,
     sidebarOpen: true,
+    recentNodeIds: [],
     gistId: '',
     gistAutoSync: true,
     lastSyncedAt: null,
@@ -403,7 +405,24 @@ export class OutlineStore {
   setZoom(nodeId) {
     if (!this.state.nodes[nodeId]) return;
     this.state.zoomId = nodeId;
+    if (nodeId !== this.state.rootId) {
+      const current = Array.isArray(this.state.settings.recentNodeIds)
+        ? this.state.settings.recentNodeIds.filter((id) => id !== nodeId && this.state.nodes[id])
+        : [];
+      this.state.settings.recentNodeIds = [nodeId, ...current].slice(0, 5);
+    }
     this.emit({ type: 'zoom', nodeId, skipSync: true });
+  }
+
+  getRecentNodes() {
+    const ids = Array.isArray(this.state.settings.recentNodeIds) ? this.state.settings.recentNodeIds : [];
+    const list = [];
+    for (const id of ids) {
+      if (id === this.state.rootId) continue;
+      const node = this.getNode(id);
+      if (node) list.push(node);
+    }
+    return list;
   }
 
   updateSettings(patch, skipSync = true) {
@@ -824,6 +843,45 @@ export class OutlineStore {
     return count;
   }
 
+  /**
+   * Inserts a parsed forest right after `afterNodeId` as siblings (preserving nested children).
+   * Returns `{ count, lastTopId }`.
+   */
+  insertForestAfter(afterNodeId, forest) {
+    if (!Array.isArray(forest) || forest.length === 0) return { count: 0, lastTopId: null };
+    const parent = this.getParent(afterNodeId);
+    if (!parent) return { count: 0, lastTopId: null };
+
+    this.pushUndo();
+    let count = 0;
+    const addRec = (item, pid) => {
+      const node = createNode(item.text || '', {
+        note: item.note || '',
+        completed: Boolean(item.completed),
+        collapsed: Boolean(item.collapsed),
+        starred: Boolean(item.starred),
+      });
+      this.state.nodes[node.id] = node;
+      this.parentMap.set(node.id, pid);
+      count += 1;
+      if (Array.isArray(item.children)) {
+        for (const child of item.children) {
+          const cid = addRec(child, node.id);
+          node.children.push(cid);
+        }
+      }
+      return node.id;
+    };
+
+    const insertAt = parent.children.indexOf(afterNodeId) + 1;
+    const topIds = forest.map((item) => addRec(item, parent.id));
+    parent.children.splice(insertAt, 0, ...topIds);
+    parent.collapsed = false;
+    parent.updatedAt = Date.now();
+    this.emit({ type: 'paste' });
+    return { count, lastTopId: topIds[topIds.length - 1] || null };
+  }
+
   getStarredNodes() {
     const list = [];
     for (const node of Object.values(this.state.nodes)) {
@@ -854,6 +912,31 @@ export class OutlineStore {
     return Array.from(counts.entries())
       .map(([tag, count]) => ({ tag, count }))
       .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
+  }
+
+  getMentions() {
+    const counts = new Map();
+    const mentionRe = /(^|[\s(])(@[a-zA-Z0-9][\w-]*)/g;
+    const dateTokenRe = /^@\d{4}-\d{2}-\d{2}$/;
+    for (const node of Object.values(this.state.nodes)) {
+      if (node.id === this.state.rootId) continue;
+      const combined = `${node.text}\n${node.note}`;
+      const seenInNode = new Set();
+      let m;
+      mentionRe.lastIndex = 0;
+      while ((m = mentionRe.exec(combined)) !== null) {
+        const raw = m[2];
+        if (dateTokenRe.test(raw)) continue;
+        const mention = raw.toLowerCase();
+        if (!seenInNode.has(mention)) {
+          seenInNode.add(mention);
+          counts.set(mention, (counts.get(mention) || 0) + 1);
+        }
+      }
+    }
+    return Array.from(counts.entries())
+      .map(([mention, count]) => ({ mention, count }))
+      .sort((a, b) => b.count - a.count || a.mention.localeCompare(b.mention));
   }
 
   getStats() {

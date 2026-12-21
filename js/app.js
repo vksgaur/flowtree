@@ -12,6 +12,7 @@ import {
   exportJSON,
   exportOPML,
   exportMarkdown,
+  parseMarkdown,
   parseImportedContent,
   triggerDownload,
 } from './io.js';
@@ -41,11 +42,15 @@ const el = {
   navTodayBtn: document.getElementById('nav-today-btn'),
   upcomingSection: document.getElementById('upcoming-section'),
   upcomingList: document.getElementById('upcoming-list'),
+  recentSection: document.getElementById('recent-section'),
+  recentList: document.getElementById('recent-list'),
   homeCount: document.getElementById('home-count'),
   starredList: document.getElementById('starred-list'),
   starredEmpty: document.getElementById('starred-empty'),
   tagsList: document.getElementById('tags-list'),
   tagsEmpty: document.getElementById('tags-empty'),
+  mentionsSection: document.getElementById('mentions-section'),
+  mentionsList: document.getElementById('mentions-list'),
   sidebarStats: document.getElementById('sidebar-stats'),
   toggleCompletedBtn: document.getElementById('toggle-completed-btn'),
   toggleCompletedLabel: document.getElementById('toggle-completed-label'),
@@ -55,6 +60,7 @@ const el = {
   syncQuickBtn: document.getElementById('sync-quick-btn'),
   syncQuickLabel: document.getElementById('sync-quick-label'),
   themeToggleBtn: document.getElementById('theme-toggle-btn'),
+  densityToggleBtn: document.getElementById('density-toggle-btn'),
   themeLabel: document.getElementById('theme-label'),
   openShortcutsBtn: document.getElementById('open-shortcuts-btn'),
   saveStatus: document.getElementById('save-status'),
@@ -87,6 +93,7 @@ const el = {
   unlinkedList: document.getElementById('unlinked-list'),
   wikiPicker: document.getElementById('wiki-picker'),
   slashPicker: document.getElementById('slash-picker'),
+  mentionPicker: document.getElementById('mention-picker'),
 
   mobileToolbar: document.getElementById('mobile-toolbar'),
 
@@ -144,6 +151,7 @@ let lastUserEditAt = 0;
 let lastAutoSyncAttemptAt = 0;
 let wikiPickerState = null; // { textarea, nodeId, field, startIdx, query, items, index }
 let slashPickerState = null; // { textarea, nodeId, field, startIdx, query, items, index }
+let mentionPickerState = null; // { textarea, nodeId, field, startIdx, query, items, index }
 let isZenMode = false;
 let suppressHistoryPush = false;
 
@@ -251,6 +259,24 @@ function cycleTheme() {
   store.updateSettings({ theme: next }, true);
   applyTheme();
   showToast(`Theme: ${next}`);
+}
+
+function applyDensity() {
+  const pref = store.state.settings.density || 'default';
+  document.documentElement.setAttribute('data-density', pref);
+  if (el.densityToggleBtn) {
+    const label = pref.charAt(0).toUpperCase() + pref.slice(1);
+    el.densityToggleBtn.title = `Reading density: ${label}`;
+  }
+}
+
+function cycleDensity() {
+  const order = ['compact', 'default', 'comfortable'];
+  const current = store.state.settings.density || 'default';
+  const next = order[(order.indexOf(current) + 1) % order.length];
+  store.updateSettings({ density: next }, true);
+  applyDensity();
+  showToast(`Reading density: ${next}`);
 }
 
 function applySidebarVisibility() {
@@ -467,6 +493,7 @@ function updateSyncUI() {
 
 function renderAll() {
   applyTheme();
+  applyDensity();
   renderBreadcrumbs();
   renderZoomHeader();
   renderTree();
@@ -682,6 +709,7 @@ function updateWikiPicker(textarea, nodeId, field) {
   }
 
   closeSlashPicker();
+  closeMentionPicker();
   const items = getWikiSuggestions(match.query, nodeId);
   if (!items.length) {
     closeWikiPicker();
@@ -895,6 +923,7 @@ function updateSlashPicker(textarea, nodeId, field) {
     closeSlashPicker();
     return;
   }
+  closeMentionPicker();
   const items = getSlashCommands(match.query);
   if (!items.length) {
     closeSlashPicker();
@@ -1091,6 +1120,228 @@ function handleSmartWrap(e, nodeId, input, field) {
   return true;
 }
 
+// ==========================================================================
+// Inline @Mention Suggestion Picker
+// ==========================================================================
+
+function findMentionQueryAtCursor(textarea) {
+  const pos = textarea.selectionStart ?? 0;
+  if (pos !== (textarea.selectionEnd ?? pos)) return null;
+  const before = textarea.value.slice(0, pos);
+  const m = /(?:^|[\s(])@([a-zA-Z][\w-]*|[a-zA-Z]?)$/.exec(before);
+  if (!m) return null;
+  const query = m[1] || '';
+  const startIdx = pos - query.length - 1;
+  return { startIdx, query };
+}
+
+function updateMentionPicker(textarea, nodeId, field) {
+  if (wikiPickerState || slashPickerState) {
+    closeMentionPicker();
+    return;
+  }
+  const match = findMentionQueryAtCursor(textarea);
+  if (!match) {
+    closeMentionPicker();
+    return;
+  }
+  const mentions = store.getMentions();
+  const items = mentions
+    .map((m) => ({ ...m, score: fuzzyMatchScore(match.query, m.mention.slice(1)) }))
+    .filter((m) => !match.query || m.score > 0)
+    .sort((a, b) => b.score - a.score || b.count - a.count)
+    .slice(0, 7);
+
+  if (!items.length) {
+    closeMentionPicker();
+    return;
+  }
+
+  mentionPickerState = {
+    textarea,
+    nodeId,
+    field,
+    startIdx: match.startIdx,
+    query: match.query,
+    items,
+    index: 0,
+  };
+  renderMentionPicker();
+  positionPopoverUnder(el.mentionPicker, textarea);
+}
+
+function renderMentionPicker() {
+  if (!mentionPickerState) return;
+  el.mentionPicker.textContent = '';
+
+  const hint = document.createElement('div');
+  hint.className = 'wiki-picker-hint';
+  hint.textContent = 'People / @mentions';
+  el.mentionPicker.appendChild(hint);
+
+  mentionPickerState.items.forEach((item, idx) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `wiki-picker-item${idx === mentionPickerState.index ? ' is-selected' : ''}`;
+    btn.setAttribute('role', 'option');
+    btn.setAttribute('aria-selected', String(idx === mentionPickerState.index));
+
+    const main = document.createElement('div');
+    main.className = 'wiki-picker-main';
+    const title = document.createElement('div');
+    title.className = 'wiki-picker-title';
+    title.textContent = item.mention;
+    main.appendChild(title);
+
+    const badge = document.createElement('span');
+    badge.className = 'wiki-picker-badge';
+    badge.textContent = `${item.count}×`;
+
+    btn.append(main, badge);
+    btn.addEventListener('mousedown', (e) => e.preventDefault());
+    btn.addEventListener('mouseenter', () => {
+      if (!mentionPickerState) return;
+      mentionPickerState.index = idx;
+      highlightMentionPicker();
+    });
+    btn.addEventListener('click', () => acceptMentionSuggestion(item));
+    el.mentionPicker.appendChild(btn);
+  });
+
+  el.mentionPicker.hidden = false;
+}
+
+function highlightMentionPicker() {
+  if (!mentionPickerState) return;
+  const btns = el.mentionPicker.querySelectorAll('.wiki-picker-item');
+  btns.forEach((b, i) => {
+    const active = i === mentionPickerState.index;
+    b.classList.toggle('is-selected', active);
+    b.setAttribute('aria-selected', String(active));
+    if (active) b.scrollIntoView({ block: 'nearest' });
+  });
+}
+
+function acceptMentionSuggestion(item) {
+  if (!mentionPickerState || !item) return;
+  const { textarea, nodeId, field, startIdx } = mentionPickerState;
+  const cursor = textarea.selectionStart ?? textarea.value.length;
+  const before = textarea.value.slice(0, startIdx);
+  const after = textarea.value.slice(cursor);
+  const needsSpace = after.length === 0 || !/^\s/.test(after);
+  const nextVal = `${before}${item.mention}${needsSpace ? ' ' : ''}${after}`;
+  const nextCaret = before.length + item.mention.length + (needsSpace ? 1 : 0);
+
+  textarea.value = nextVal;
+  textarea.setSelectionRange(nextCaret, nextCaret);
+  if (field === 'note') {
+    store.updateNote(nodeId, nextVal);
+  } else {
+    store.updateText(nodeId, nextVal);
+  }
+  autoResizeTextarea(textarea);
+  closeMentionPicker();
+  textarea.focus();
+}
+
+function closeMentionPicker() {
+  mentionPickerState = null;
+  if (el.mentionPicker) el.mentionPicker.hidden = true;
+}
+
+function handleMentionPickerKeydown(e) {
+  if (!mentionPickerState || el.mentionPicker.hidden) return false;
+  const count = mentionPickerState.items.length;
+  if (!count) return false;
+
+  if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    mentionPickerState.index = (mentionPickerState.index + 1) % count;
+    highlightMentionPicker();
+    return true;
+  }
+  if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    mentionPickerState.index = (mentionPickerState.index - 1 + count) % count;
+    highlightMentionPicker();
+    return true;
+  }
+  if (e.key === 'Enter' || e.key === 'Tab') {
+    e.preventDefault();
+    acceptMentionSuggestion(mentionPickerState.items[mentionPickerState.index]);
+    return true;
+  }
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    closeMentionPicker();
+    return true;
+  }
+  return false;
+}
+
+// ==========================================================================
+// Smart Paste (URL Wrap on Selection + Multi-Line Paste-to-Outline)
+// ==========================================================================
+
+function handleSmartPaste(e, nodeId, input) {
+  const pasted = e.clipboardData?.getData('text/plain');
+  if (!pasted) return;
+
+  const start = input.selectionStart ?? 0;
+  const end = input.selectionEnd ?? 0;
+  const trimmed = pasted.trim();
+
+  // 1. Pasting a URL over selected text -> convert to `[selected text](url)`
+  if (start !== end && /^https?:\/\/[^\s]+$/.test(trimmed)) {
+    e.preventDefault();
+    const label = input.value.slice(start, end);
+    const link = `[${label}](${trimmed})`;
+    const nextVal = `${input.value.slice(0, start)}${link}${input.value.slice(end)}`;
+    input.value = nextVal;
+    const caret = start + link.length;
+    input.setSelectionRange(caret, caret);
+    store.updateText(nodeId, nextVal);
+    autoResizeTextarea(input);
+    showToast('Wrapped selection as link');
+    return;
+  }
+
+  // 2. Multi-line paste -> parse into nested FlowTree bullets!
+  if (!pasted.includes('\n')) return;
+  const nonEmptyLines = pasted.replace(/\r\n/g, '\n').split('\n').filter((l) => l.trim());
+  if (nonEmptyLines.length < 2) return;
+
+  const forest = parseMarkdown(pasted);
+  if (!forest.length) return;
+
+  e.preventDefault();
+  const node = store.getNode(nodeId);
+  if (!node) return;
+
+  // If current bullet is empty, replace it with the first pasted bullet & nest/insert the rest
+  if (input.value.trim() === '' && node.children.length === 0) {
+    const [first, ...rest] = forest;
+    store.updateText(nodeId, first.text || '');
+    if (first.note) store.updateNote(nodeId, first.note);
+    if (first.completed) store.toggleComplete(nodeId);
+    if (Array.isArray(first.children) && first.children.length) {
+      store.appendForest(nodeId, first.children);
+    }
+    if (rest.length) {
+      const res = store.insertForestAfter(nodeId, rest);
+      if (res.lastTopId) focusNodeField(res.lastTopId, 'text', 'end');
+      showToast(`Pasted ${res.count + 1} bullets`);
+    } else {
+      focusNodeField(nodeId, 'text', 'end');
+    }
+    return;
+  }
+
+  const res = store.insertForestAfter(nodeId, forest);
+  if (res.lastTopId) focusNodeField(res.lastTopId, 'text', 'end');
+  showToast(`Pasted ${res.count} bullets`);
+}
+
 function renderBreadcrumbs() {
   const crumbs = store.getBreadcrumbs();
   el.breadcrumbs.textContent = '';
@@ -1223,6 +1474,31 @@ function renderSidebar() {
     el.upcomingList.appendChild(li);
   }
 
+  // Recent pages list
+  const recent = store.getRecentNodes();
+  el.recentSection.hidden = recent.length === 0;
+  el.recentList.textContent = '';
+  for (const node of recent) {
+    const li = document.createElement('li');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `nav-item${zoomId === node.id ? ' active' : ''}`;
+    const dot = document.createElement('span');
+    dot.className = 'nav-count';
+    dot.style.marginLeft = '0';
+    dot.textContent = '•';
+    const text = document.createElement('span');
+    text.className = 'nav-item-text';
+    text.textContent = plainPreview(node.text) || 'Untitled';
+    btn.append(dot, text);
+    btn.addEventListener('click', () => {
+      if (isMobileViewport()) toggleSidebar(false);
+      store.setZoom(node.id);
+    });
+    li.appendChild(btn);
+    el.recentList.appendChild(li);
+  }
+
   // Starred list
   const starred = store.getStarredNodes();
   el.starredList.textContent = '';
@@ -1273,6 +1549,33 @@ function renderSidebar() {
     });
     li.appendChild(btn);
     el.tagsList.appendChild(li);
+  }
+
+  // People / @Mentions list
+  const mentions = store.getMentions();
+  el.mentionsSection.hidden = mentions.length === 0;
+  el.mentionsList.textContent = '';
+  for (const { mention, count } of mentions) {
+    const li = document.createElement('li');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `nav-item${activeLower === mention ? ' active' : ''}`;
+    const at = document.createElement('span');
+    at.className = 'sidebar-mention-at';
+    at.textContent = '@';
+    const text = document.createElement('span');
+    text.className = 'nav-item-text';
+    text.textContent = mention.slice(1);
+    const countEl = document.createElement('span');
+    countEl.className = 'nav-count';
+    countEl.textContent = String(count);
+    btn.append(at, text, countEl);
+    btn.addEventListener('click', () => {
+      if (isMobileViewport()) toggleSidebar(false);
+      setSearchQuery(activeLower === mention ? '' : mention);
+    });
+    li.appendChild(btn);
+    el.mentionsList.appendChild(li);
   }
 }
 
@@ -1470,6 +1773,7 @@ function buildNodeElement(nodeId, hideCompleted, search) {
   textInput.addEventListener('blur', () => {
     closeWikiPicker();
     closeSlashPicker();
+    closeMentionPicker();
     row.classList.remove('is-editing');
     const latest = store.getNode(nodeId);
     if (latest) {
@@ -1483,6 +1787,8 @@ function buildNodeElement(nodeId, hideCompleted, search) {
     setTimeout(updateMobileToolbar, 120);
   });
 
+  textInput.addEventListener('paste', (e) => handleSmartPaste(e, nodeId, textInput));
+
   textInput.addEventListener('input', () => {
     // Strip accidental newlines from paste/Enter
     if (textInput.value.includes('\n')) {
@@ -1495,18 +1801,21 @@ function buildNodeElement(nodeId, hideCompleted, search) {
     autoResizeTextarea(textInput);
     updateWikiPicker(textInput, nodeId, 'text');
     updateSlashPicker(textInput, nodeId, 'text');
+    updateMentionPicker(textInput, nodeId, 'text');
   });
 
   textInput.addEventListener('keyup', (e) => {
     if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) {
       updateWikiPicker(textInput, nodeId, 'text');
       updateSlashPicker(textInput, nodeId, 'text');
+      updateMentionPicker(textInput, nodeId, 'text');
     }
   });
 
   textInput.addEventListener('click', () => {
     updateWikiPicker(textInput, nodeId, 'text');
     updateSlashPicker(textInput, nodeId, 'text');
+    updateMentionPicker(textInput, nodeId, 'text');
   });
 
   textInput.addEventListener('keydown', (e) => handleTextKeydown(e, nodeId, textInput));
@@ -1554,6 +1863,7 @@ function buildNodeElement(nodeId, hideCompleted, search) {
   noteInput.addEventListener('blur', () => {
     closeWikiPicker();
     closeSlashPicker();
+    closeMentionPicker();
     noteWrap.classList.remove('is-editing-note');
     const latest = store.getNode(nodeId);
     if (!latest || !latest.note.trim()) {
@@ -1570,11 +1880,13 @@ function buildNodeElement(nodeId, hideCompleted, search) {
     autoResizeTextarea(noteInput);
     updateWikiPicker(noteInput, nodeId, 'note');
     updateSlashPicker(noteInput, nodeId, 'note');
+    updateMentionPicker(noteInput, nodeId, 'note');
   });
 
   noteInput.addEventListener('keydown', (e) => {
     if (handleWikiPickerKeydown(e)) return;
     if (handleSlashPickerKeydown(e)) return;
+    if (handleMentionPickerKeydown(e)) return;
     if (handleSmartWrap(e, nodeId, noteInput, 'note')) return;
     if (e.key === 'Escape' || (e.key === 'Enter' && (e.metaKey || e.ctrlKey))) {
       e.preventDefault();
@@ -1729,6 +2041,7 @@ function getRenderedNodeOrder() {
 function handleTextKeydown(e, nodeId, input) {
   if (handleWikiPickerKeydown(e)) return;
   if (handleSlashPickerKeydown(e)) return;
+  if (handleMentionPickerKeydown(e)) return;
   if (handleSmartWrap(e, nodeId, input, 'text')) return;
   const mod = e.metaKey || e.ctrlKey;
 
@@ -2004,6 +2317,12 @@ function getPaletteCommands() {
       title: `Switch theme (current: ${store.state.settings.theme})`,
       sub: 'Cycle System / Light / Dark',
       run: () => cycleTheme(),
+    },
+    {
+      group: 'Actions',
+      title: `Reading density (current: ${store.state.settings.density || 'default'})`,
+      sub: 'Cycle Compact / Default / Comfortable',
+      run: () => cycleDensity(),
     },
     {
       group: 'Actions',
@@ -2607,6 +2926,7 @@ el.openIoBtn.addEventListener('click', () => openDialog(el.ioDialog));
 el.openSyncBtn.addEventListener('click', openSyncDialog);
 el.syncQuickBtn.addEventListener('click', () => performSync({ silent: false, source: 'manual' }));
 el.themeToggleBtn.addEventListener('click', cycleTheme);
+el.densityToggleBtn.addEventListener('click', cycleDensity);
 el.openShortcutsBtn.addEventListener('click', () => openDialog(el.shortcutsDialog));
 
 el.searchInput.addEventListener('input', () => setSearchQuery(el.searchInput.value));
@@ -2739,6 +3059,7 @@ el.scrollContainer.addEventListener('scroll', () => {
   if (!el.nodeMenu.hidden) closeNodeMenu();
   if (wikiPickerState) closeWikiPicker();
   if (slashPickerState) closeSlashPicker();
+  if (mentionPickerState) closeMentionPicker();
 }, { passive: true });
 
 // Browser Back / Forward navigation for zoomed nodes

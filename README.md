@@ -15,6 +15,9 @@ A fast, minimalist, local-first personal outliner inspired by Workflowy. Zero bu
 - **Due Dates & Upcoming** — type `@YYYY-MM-DD` (or `//YYYY-MM-DD`) for color-coded Overdue / Today / Upcoming badges and a live **Upcoming** sidebar list
 - **Collapsed Count & Progress Pills** — subtle `4` or `2/5` pills next to collapsed parent bullets
 - **Smart Wrap** — select text and press `*`, `` ` ``, `~`, `[`, `(`, or `"` to wrap it
+- **Smart Multi-Line Paste & Named Links** — paste bulleted lists to create nested FlowTree bullets automatically, paste a URL over selected text to create `[Label](url)`, and display Drive/PDF links as tidy attachment chips
+- **Recent Pages, People / `@Mentions` Sidebar & `@` Autocomplete** — quick-jump to your last 5 visited pages and get fuzzy suggestions for `@mentions`
+- **Reading Density Toggle (`Aa`)** — cycle between `Compact`, `Default`, and `Comfortable` layouts
 - **Focus / Zen Mode (`⇧⌘F`)**, **Browser Back/Forward & Bookmarkable Links (`#node=id`)**, **Copy link to bullet**, **Offline Service Worker (`sw.js`)**, and **Clean Print / PDF Styling**
 - **Instant search & tag filtering** with match highlighting and ancestor context preserved
 - **Quick Jump / Command Palette** (`⌘/Ctrl+K`) to jump to any bullet or run workspace commands
