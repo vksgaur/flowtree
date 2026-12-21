@@ -2,7 +2,7 @@
 // Supports: https/http URLs, #tags, @mentions, **bold**, *italic*, ~~strike~~, `code`, and search highlighting.
 
 const TOKEN_RE =
-  /(\[\[[^\]\n]+\]\]|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)|`[^`\n]+`|\*\*[^*\n]+\*\*|~~[^~\n]+~~|\*(?!\s)[^*\n]+(?<!\s)\*|https?:\/\/[^\s<>()]+|(?<=^|[\s(])(?:@|\/\/)\d{4}-\d{2}-\d{2}(?=$|[\s).,;:!?])|(?<=^|[\s(])#[a-zA-Z0-9][\w-]*|(?<=^|[\s(])@[a-zA-Z0-9][\w-]*)/g;
+  /(\[\[[^\]\n]+\]\]|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)|`[^`\n]+`|\*\*[^*\n]+\*\*|==[^=\n]+==|~~[^~\n]+~~|\*(?!\s)[^*\n]+(?<!\s)\*|https?:\/\/[^\s<>()]+|(?<=^|[\s(])(?:@|\/\/)\d{4}-\d{2}-\d{2}(?=$|[\s).,;:!?])|(?<=^|[\s(])#[a-zA-Z0-9][\w-]*|(?<=^|[\s(])@[a-zA-Z0-9][\w-]*)/g;
 
 const WIKI_RE = /\[\[([^\]\n]+)\]\]/g;
 const DATE_RE = /(?:^|[\s(])((?:@|\/\/)(\d{4}-\d{2}-\d{2}))(?=$|[\s).,;:!?])/g;
@@ -145,6 +145,11 @@ export function renderRichText(
       const el = document.createElement('strong');
       appendHighlightedText(el, token.slice(2, -2), queryLower);
       container.appendChild(el);
+    } else if (token.startsWith('==') && token.endsWith('==') && token.length >= 4) {
+      const el = document.createElement('mark');
+      el.className = 'inline-mark';
+      appendHighlightedText(el, token.slice(2, -2), queryLower);
+      container.appendChild(el);
     } else if (token.startsWith('~~') && token.endsWith('~~') && token.length >= 4) {
       const el = document.createElement('del');
       appendHighlightedText(el, token.slice(2, -2), queryLower);
@@ -238,6 +243,7 @@ export function plainPreview(text) {
     .replace(/\[\[([^\]\n]+)\]\]/g, '$1')
     .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '$1')
     .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/==([^=]+)==/g, '$1')
     .replace(/~~([^~]+)~~/g, '$1')
     .replace(/\*([^*]+)\*/g, '$1')
     .replace(/`([^`]+)`/g, '$1')

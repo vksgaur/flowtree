@@ -102,6 +102,8 @@ const el = {
   nodeMenu: document.getElementById('node-menu'),
   menuStarLabel: document.getElementById('menu-star-label'),
   menuCompleteLabel: document.getElementById('menu-complete-label'),
+  menuHighlightLabel: document.getElementById('menu-highlight-label'),
+  formatBar: document.getElementById('format-bar'),
 
   paletteDialog: document.getElementById('palette-dialog'),
   paletteInput: document.getElementById('palette-input'),
@@ -173,6 +175,7 @@ let mentionPickerState = null; // { textarea, nodeId, field, startIdx, query, it
 let isZenMode = false;
 let suppressHistoryPush = false;
 let graphInstance = null;
+let formatBarTarget = null; // { textarea, nodeId, field }
 
 const systemDarkMq = window.matchMedia('(prefers-color-scheme: dark)');
 
@@ -1111,9 +1114,95 @@ const WRAP_PAIRS = {
   '*': ['*', '*'],
   '`': ['`', '`'],
   '~': ['~~', '~~'],
+  '=': ['==', '=='],
   '(': ['(', ')'],
   '"': ['"', '"'],
 };
+
+const FORMAT_BAR_WRAPS = {
+  bold: ['**', '**'],
+  italic: ['*', '*'],
+  strike: ['~~', '~~'],
+  highlight: ['==', '=='],
+  code: ['`', '`'],
+  wiki: ['[[', ']]'],
+};
+
+function updateFormatBar(textarea, nodeId, field) {
+  const start = textarea.selectionStart ?? 0;
+  const end = textarea.selectionEnd ?? 0;
+  if (start === end || wikiPickerState || slashPickerState || mentionPickerState) {
+    hideFormatBar();
+    return;
+  }
+  formatBarTarget = { textarea, nodeId, field };
+  el.formatBar.hidden = false;
+  const rect = textarea.getBoundingClientRect();
+  const barW = el.formatBar.offsetWidth || 220;
+  const barH = el.formatBar.offsetHeight || 34;
+  let left = rect.left + Math.min(rect.width / 4, 80);
+  left = Math.max(10, Math.min(left, window.innerWidth - barW - 10));
+  let top = rect.top - barH - 8;
+  if (top < 10) top = rect.bottom + 8;
+  el.formatBar.style.left = `${left}px`;
+  el.formatBar.style.top = `${top}px`;
+}
+
+function hideFormatBar() {
+  formatBarTarget = null;
+  if (el.formatBar) el.formatBar.hidden = true;
+}
+
+el.formatBar.addEventListener('mousedown', (e) => {
+  // Keep text selection alive when clicking toolbar buttons
+  if (e.target.closest('button[data-fmt]')) e.preventDefault();
+});
+
+el.formatBar.addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-fmt]');
+  if (!btn || !formatBarTarget) return;
+  const pair = FORMAT_BAR_WRAPS[btn.dataset.fmt];
+  if (!pair) return;
+  const { textarea, nodeId, field } = formatBarTarget;
+  const start = textarea.selectionStart ?? 0;
+  const end = textarea.selectionEnd ?? 0;
+  if (start === end) {
+    hideFormatBar();
+    return;
+  }
+  const [open, close] = pair;
+  const selected = textarea.value.slice(start, end);
+  // Toggle off cleanly if selection is already wrapped with the exact same markers
+  let nextVal;
+  let nextStart;
+  let nextEnd;
+  if (
+    start >= open.length &&
+    textarea.value.slice(start - open.length, start) === open &&
+    textarea.value.slice(end, end + close.length) === close
+  ) {
+    nextVal =
+      textarea.value.slice(0, start - open.length) +
+      selected +
+      textarea.value.slice(end + close.length);
+    nextStart = start - open.length;
+    nextEnd = end - open.length;
+  } else {
+    nextVal = `${textarea.value.slice(0, start)}${open}${selected}${close}${textarea.value.slice(end)}`;
+    nextStart = start + open.length;
+    nextEnd = end + open.length;
+  }
+  textarea.value = nextVal;
+  textarea.setSelectionRange(nextStart, nextEnd);
+  if (field === 'note') {
+    store.updateNote(nodeId, nextVal);
+  } else {
+    store.updateText(nodeId, nextVal);
+  }
+  autoResizeTextarea(textarea);
+  textarea.focus();
+  updateFormatBar(textarea, nodeId, field);
+});
 
 function handleSmartWrap(e, nodeId, input, field) {
   if (e.metaKey || e.ctrlKey || e.altKey) return false;
@@ -1662,7 +1751,23 @@ function buildNodeElement(nodeId, hideCompleted, search) {
   const row = document.createElement('div');
   row.className = 'node-row';
   if (node.completed) row.classList.add('is-completed');
+  if (node.highlighted) row.classList.add('is-highlighted');
   if (search?.directHits.has(nodeId)) row.classList.add('is-search-match');
+
+  // Custom right-click menu on any bullet row (hold Shift or select text in input for native browser menu)
+  row.addEventListener('contextmenu', (e) => {
+    if (e.shiftKey) return;
+    const targetEl = e.target;
+    if (
+      (targetEl.tagName === 'TEXTAREA' || targetEl.tagName === 'INPUT') &&
+      (targetEl.selectionStart ?? 0) !== (targetEl.selectionEnd ?? 0)
+    ) {
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    openNodeMenu(nodeId, row, { x: e.clientX, y: e.clientY });
+  });
 
   // --- Controls (Toggle Caret + Draggable Zoom Bullet) ---
   const controls = document.createElement('div');
@@ -1793,6 +1898,7 @@ function buildNodeElement(nodeId, hideCompleted, search) {
     closeWikiPicker();
     closeSlashPicker();
     closeMentionPicker();
+    hideFormatBar();
     row.classList.remove('is-editing');
     const latest = store.getNode(nodeId);
     if (latest) {
@@ -1829,12 +1935,22 @@ function buildNodeElement(nodeId, hideCompleted, search) {
       updateSlashPicker(textInput, nodeId, 'text');
       updateMentionPicker(textInput, nodeId, 'text');
     }
+    updateFormatBar(textInput, nodeId, 'text');
+  });
+
+  textInput.addEventListener('mouseup', () => {
+    setTimeout(() => updateFormatBar(textInput, nodeId, 'text'), 0);
+  });
+
+  textInput.addEventListener('select', () => {
+    updateFormatBar(textInput, nodeId, 'text');
   });
 
   textInput.addEventListener('click', () => {
     updateWikiPicker(textInput, nodeId, 'text');
     updateSlashPicker(textInput, nodeId, 'text');
     updateMentionPicker(textInput, nodeId, 'text');
+    updateFormatBar(textInput, nodeId, 'text');
   });
 
   textInput.addEventListener('keydown', (e) => handleTextKeydown(e, nodeId, textInput));
@@ -1883,6 +1999,7 @@ function buildNodeElement(nodeId, hideCompleted, search) {
     closeWikiPicker();
     closeSlashPicker();
     closeMentionPicker();
+    hideFormatBar();
     noteWrap.classList.remove('is-editing-note');
     const latest = store.getNode(nodeId);
     if (!latest || !latest.note.trim()) {
@@ -1900,6 +2017,15 @@ function buildNodeElement(nodeId, hideCompleted, search) {
     updateWikiPicker(noteInput, nodeId, 'note');
     updateSlashPicker(noteInput, nodeId, 'note');
     updateMentionPicker(noteInput, nodeId, 'note');
+    updateFormatBar(noteInput, nodeId, 'note');
+  });
+
+  noteInput.addEventListener('mouseup', () => {
+    setTimeout(() => updateFormatBar(noteInput, nodeId, 'note'), 0);
+  });
+
+  noteInput.addEventListener('select', () => {
+    updateFormatBar(noteInput, nodeId, 'note');
   });
 
   noteInput.addEventListener('keydown', (e) => {
@@ -2199,27 +2325,40 @@ function handleTextKeydown(e, nodeId, input) {
 // Context Menu Popover
 // ==========================================================================
 
-function openNodeMenu(nodeId, anchorBtn) {
+function openNodeMenu(nodeId, anchorEl, coords = null) {
   const node = store.getNode(nodeId);
   if (!node) return;
   closeNodeMenu();
   menuNodeId = nodeId;
   el.menuStarLabel.textContent = node.starred ? 'Unstar item' : 'Star item';
-  el.menuCompleteLabel.textContent = node.completed ? 'Uncheck item' : 'Mark complete';
+  el.menuCompleteLabel.textContent = node.completed ? 'Uncheck item' : 'Mark complete / strike off';
+  if (el.menuHighlightLabel) {
+    el.menuHighlightLabel.textContent = node.highlighted ? 'Remove highlight' : 'Highlight bullet';
+  }
 
-  const row = anchorBtn.closest('.node-row');
+  const row = anchorEl?.closest ? anchorEl.closest('.node-row') : null;
   if (row) row.classList.add('menu-open');
 
   el.nodeMenu.hidden = false;
-  const rect = anchorBtn.getBoundingClientRect();
-  const menuW = 210;
-  const menuH = el.nodeMenu.offsetHeight || 260;
-  let left = Math.min(rect.right - menuW, window.innerWidth - menuW - 10);
-  left = Math.max(10, left);
-  let top = rect.bottom + 4;
-  if (top + menuH > window.innerHeight - 10) {
-    top = Math.max(10, rect.top - menuH - 4);
+  const menuW = 228;
+  const menuH = el.nodeMenu.offsetHeight || 300;
+  let left;
+  let top;
+  if (coords) {
+    left = Math.min(coords.x, window.innerWidth - menuW - 10);
+    top = coords.y;
+    if (top + menuH > window.innerHeight - 10) {
+      top = Math.max(10, coords.y - menuH);
+    }
+  } else {
+    const rect = anchorEl.getBoundingClientRect();
+    left = Math.min(rect.right - menuW, window.innerWidth - menuW - 10);
+    top = rect.bottom + 4;
+    if (top + menuH > window.innerHeight - 10) {
+      top = Math.max(10, rect.top - menuH - 4);
+    }
   }
+  left = Math.max(10, left);
   el.nodeMenu.style.left = `${left}px`;
   el.nodeMenu.style.top = `${top}px`;
 }
@@ -2251,6 +2390,9 @@ el.nodeMenu.addEventListener('click', async (e) => {
       break;
     case 'complete':
       store.toggleComplete(id);
+      break;
+    case 'highlight':
+      store.toggleHighlight(id);
       break;
     case 'duplicate': {
       const dupId = store.duplicateSubtree(id);
@@ -2917,6 +3059,9 @@ el.mobileToolbar.addEventListener('click', (e) => {
     case 'complete':
       store.toggleComplete(id);
       break;
+    case 'highlight':
+      store.toggleHighlight(id);
+      break;
     case 'zoom':
       store.setZoom(id);
       break;
@@ -3229,6 +3374,7 @@ el.scrollContainer.addEventListener('scroll', () => {
   if (wikiPickerState) closeWikiPicker();
   if (slashPickerState) closeSlashPicker();
   if (mentionPickerState) closeMentionPicker();
+  if (formatBarTarget) hideFormatBar();
 }, { passive: true });
 
 // Browser Back / Forward navigation for zoomed nodes

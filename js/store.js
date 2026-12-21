@@ -36,6 +36,7 @@ export function createNode(text = '', overrides = {}) {
     collapsed: false,
     completed: false,
     starred: false,
+    highlighted: false,
     createdAt: now,
     updatedAt: now,
     ...overrides,
@@ -185,6 +186,7 @@ export function normalizeState(raw) {
       collapsed: Boolean(item.collapsed),
       completed: Boolean(item.completed),
       starred: Boolean(item.starred),
+      highlighted: Boolean(item.highlighted),
       createdAt: typeof item.createdAt === 'number' ? item.createdAt : Date.now(),
       updatedAt: typeof item.updatedAt === 'number' ? item.updatedAt : Date.now(),
     };
@@ -496,6 +498,15 @@ export class OutlineStore {
     node.starred = !node.starred;
     node.updatedAt = Date.now();
     this.emit({ type: 'star', nodeId: id });
+  }
+
+  toggleHighlight(id) {
+    const node = this.getNode(id);
+    if (!node || id === this.state.rootId) return;
+    this.pushUndo();
+    node.highlighted = !node.highlighted;
+    node.updatedAt = Date.now();
+    this.emit({ type: 'highlight', nodeId: id });
   }
 
   insertChild(parentId, index, text = '', overrides = {}) {

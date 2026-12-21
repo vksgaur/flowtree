@@ -216,17 +216,29 @@
     </main>
   </div>
 
-  <!-- Node Context Popover -->
+  <!-- Node Context Popover (⋯ button & right-click on any bullet) -->
   <div id="node-menu" class="node-menu" role="menu" hidden>
-    <button role="menuitem" data-menu="zoom" type="button">Zoom in <kbd>⌘]</kbd></button>
+    <button role="menuitem" data-menu="complete" type="button" id="menu-complete-label">Mark complete / strike off <kbd>⌘↵</kbd></button>
+    <button role="menuitem" data-menu="highlight" type="button" id="menu-highlight-label">Highlight bullet</button>
     <button role="menuitem" data-menu="star" type="button" id="menu-star-label">Star item</button>
     <button role="menuitem" data-menu="note" type="button">Add / edit note <kbd>⇧↵</kbd></button>
-    <button role="menuitem" data-menu="complete" type="button" id="menu-complete-label">Mark complete <kbd>⌘↵</kbd></button>
+    <div class="menu-sep"></div>
+    <button role="menuitem" data-menu="zoom" type="button">Zoom in <kbd>⌘]</kbd></button>
     <button role="menuitem" data-menu="duplicate" type="button">Duplicate</button>
     <button role="menuitem" data-menu="copy-md" type="button">Copy as Markdown</button>
     <button role="menuitem" data-menu="copy-link" type="button">Copy link to bullet</button>
     <div class="menu-sep"></div>
     <button role="menuitem" data-menu="delete" type="button" class="danger">Delete <kbd>⌫</kbd></button>
+  </div>
+
+  <!-- Floating Selection Formatting Toolbar -->
+  <div id="format-bar" class="format-bar" role="toolbar" aria-label="Text formatting" hidden>
+    <button type="button" data-fmt="bold" title="Bold (**text**)"><strong>B</strong></button>
+    <button type="button" data-fmt="italic" title="Italic (*text*)"><em>I</em></button>
+    <button type="button" data-fmt="strike" title="Strikethrough (~~text~~)"><s>S</s></button>
+    <button type="button" data-fmt="highlight" title="Highlight (==text==)"><span class="fmt-hl">H</span></button>
+    <button type="button" data-fmt="code" title="Code (`text`)">&lt;/&gt;</button>
+    <button type="button" data-fmt="wiki" title="Link concept ([[text]])">[[ ]]</button>
   </div>
 
   <!-- Inline [[Wiki-Link]] Suggestion Popover -->
@@ -480,7 +492,7 @@
           <div><dt>Search</dt><dd><kbd>⌘</kbd> <kbd>F</kbd> or <kbd>/</kbd></dd></div>
         </dl>
         <h3 style="margin-top: 1.25rem;">Inline formatting &amp; links</h3>
-        <p class="muted">Type <code>[[Concept]]</code> for wiki-links &amp; backlinks, <code>/</code> for quick commands (<code>/today</code>, <code>/time</code>, <code>/concept</code>), <code>@YYYY-MM-DD</code> for due dates, <code>#tag</code>, <code>@person</code>, <code>**bold**</code>, <code>*italic*</code>, <code>`code`</code>, <code>~~strike~~</code>, or select text and press <code>*</code> / <code>`</code> / <code>~</code> / <code>[</code> to wrap.</p>
+        <p class="muted">Right-click any bullet for quick actions (strike off, highlight, star, delete), or select text to see the formatting toolbar. Also supports <code>[[Concept]]</code>, <code>/</code> slash commands, <code>@YYYY-MM-DD</code>, <code>#tag</code>, <code>@person</code>, <code>**bold**</code>, <code>*italic*</code>, <code>==highlight==</code>, <code>~~strike~~</code>, and <code>`code`</code>.</p>
       </div>
     </div>
   </dialog>

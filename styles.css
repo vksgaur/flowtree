@@ -2593,7 +2593,70 @@ code {
 }
 
 @media print {
-  .quick-capture-fab {
+  .quick-capture-fab,
+  .format-bar {
     display: none !important;
   }
+}
+
+/* ==========================================================================
+   Inline ==Highlight==, Highlighted Bullets & Selection Format Bar
+   ========================================================================== */
+
+.inline-mark {
+  background: var(--bg-highlight);
+  color: var(--text-highlight);
+  padding: 0 3px;
+  border-radius: 3px;
+}
+
+.node-row.is-highlighted {
+  background: rgba(254, 240, 138, 0.36);
+  box-shadow: -3px 0 0 #eab308;
+  padding-right: 6px;
+}
+
+:root[data-theme="dark"] .node-row.is-highlighted {
+  background: rgba(250, 204, 21, 0.14);
+  box-shadow: -3px 0 0 #facc15;
+}
+
+.format-bar {
+  position: fixed;
+  z-index: 75;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 9px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-menu);
+}
+
+.format-bar button {
+  min-width: 28px;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 100ms ease, color 100ms ease;
+}
+
+.format-bar button:hover {
+  background: var(--bg-active);
+  color: var(--accent);
+}
+
+.fmt-hl {
+  background: var(--bg-highlight);
+  color: var(--text-highlight);
+  padding: 0 4px;
+  border-radius: 3px;
+  font-size: 11.5px;
 }
