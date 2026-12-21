@@ -1489,6 +1489,129 @@ code {
   color: var(--success);
 }
 
+.sync-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.free-pill {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--success);
+  background: rgba(26, 127, 76, 0.12);
+  padding: 2px 8px;
+  border-radius: 999px;
+  letter-spacing: 0.01em;
+}
+
+:root[data-theme="dark"] .free-pill {
+  background: rgba(76, 195, 138, 0.16);
+}
+
+.sync-step-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--bg-sidebar);
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+  font-size: 13px;
+}
+
+.sync-step-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sync-step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 650;
+  flex-shrink: 0;
+}
+
+.btn-sm {
+  padding: 5px 10px;
+  font-size: 12.5px;
+  text-decoration: none;
+}
+
+.sync-advanced {
+  margin-top: 16px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.sync-advanced summary {
+  cursor: pointer;
+  user-select: none;
+  font-weight: 550;
+}
+
+.sync-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--success);
+  background: rgba(26, 127, 76, 0.1);
+  border: 1px solid transparent;
+  transition: background 120ms ease, color 120ms ease;
+  flex-shrink: 0;
+}
+
+:root[data-theme="dark"] .sync-pill-btn {
+  background: rgba(76, 195, 138, 0.14);
+}
+
+.sync-pill-btn:hover {
+  background: rgba(26, 127, 76, 0.17);
+}
+
+.sync-pill-btn.is-syncing {
+  color: var(--accent);
+  background: var(--bg-active);
+}
+
+.sync-pill-btn.is-syncing .sync-pill-icon {
+  animation: spin 1s linear infinite;
+}
+
+.sync-pill-btn.is-dirty {
+  color: var(--star-color);
+  background: rgba(217, 130, 24, 0.12);
+}
+
+.sync-pill-btn.is-error {
+  color: var(--danger);
+  background: var(--danger-bg);
+}
+
+@keyframes spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 /* Shortcuts Grid */
 .shortcuts-grid {
   display: grid;

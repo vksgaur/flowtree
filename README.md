@@ -43,14 +43,16 @@ Then open `http://localhost:8000`.
 4. Under **Build and deployment → Source**, select **GitHub Actions** (the included `.github/workflows/deploy.yml` handles deployment automatically), **or** choose **Deploy from a branch** → `main` → `/ (root)`.
 5. Your app will be live at `https://<your-username>.github.io/<your-repo>/`.
 
-## Optional: Cross-Device Sync via Private GitHub Gist
+## Optional: Cross-Device Sync via Private GitHub Gist (100% Free)
 
-1. Go to GitHub **Settings → Developer settings → Personal access tokens → Tokens (classic)** and generate a token with only the **`gist`** scope (or use a fine-grained token with Gists read/write).
-2. In FlowTree, open **GitHub Sync** in the sidebar.
-3. Paste your token, leave **Gist ID** blank on your first device, and click **Push to GitHub**. FlowTree creates a **private** Gist and fills in the Gist ID.
-4. On another device, paste the same token and Gist ID and click **Pull from GitHub**.
+No paid GitHub plan is needed — private Gists are free for every GitHub account.
 
-> **Privacy note:** Your token is saved only in your browser's `localStorage` and is sent directly from your browser to `api.github.com`.
+1. In FlowTree, open **GitHub Sync** in the sidebar.
+2. Click **Open GitHub token page ↗** (it pre-selects only the **`gist`** scope) and generate a free token.
+3. Paste your token into FlowTree, leave **Gist ID** blank, and click **Sync now**. FlowTree creates a **private** Gist and automatically syncs your notes (auto-pulls on open/focus/reconnect, smart-merges edits from both devices, and auto-pushes after changes).
+4. To connect your second computer or phone, click **Copy setup link for another device** and open that link there. Treat the link like a password and delete it after opening — FlowTree immediately stores it locally and scrubs the `#sync=` hash from the address bar.
+
+> **Privacy note:** Your token is saved only in your browser's `localStorage` and is sent directly from your browser to `api.github.com`. The `#sync=` fragment in the setup link is never sent to GitHub Pages servers.
 
 ## Migrating from Workflowy
 

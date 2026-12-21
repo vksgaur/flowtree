@@ -5,6 +5,7 @@ export const SYNC_TOKEN_KEY = 'flowtree.github.token';
 
 const MAX_UNDO = 120;
 const COALESCE_MS = 900;
+const TOMBSTONE_TTL_MS = 90 * 24 * 60 * 60 * 1000; // 90 days
 
 let idCounter = 0;
 
@@ -38,9 +39,22 @@ export function defaultSettings() {
     hideCompleted: false,
     sidebarOpen: true,
     gistId: '',
-    gistAutoSync: false,
+    gistAutoSync: true,
     lastSyncedAt: null,
+    lastSyncedModifiedAt: 0,
   };
+}
+
+export function pruneTombstones(deletedNodes) {
+  const out = {};
+  if (!deletedNodes || typeof deletedNodes !== 'object') return out;
+  const cutoff = Date.now() - TOMBSTONE_TTL_MS;
+  for (const [id, ts] of Object.entries(deletedNodes)) {
+    if (typeof ts === 'number' && ts >= cutoff) {
+      out[id] = ts;
+    }
+  }
+  return out;
 }
 
 export function buildDemoState() {
@@ -127,6 +141,8 @@ export function buildDemoState() {
     rootId: 'root',
     zoomId: 'root',
     nodes,
+    deletedNodes: {},
+    lastModifiedAt: Date.now(),
     settings: defaultSettings(),
   };
 }
@@ -189,12 +205,22 @@ export function normalizeState(raw) {
 
   const settings = { ...defaultSettings(), ...(raw.settings && typeof raw.settings === 'object' ? raw.settings : {}) };
   const zoomId = typeof raw.zoomId === 'string' && nodes[raw.zoomId] ? raw.zoomId : rootId;
+  const deletedNodes = pruneTombstones(raw.deletedNodes);
+
+  let lastModifiedAt = typeof raw.lastModifiedAt === 'number' ? raw.lastModifiedAt : 0;
+  if (!lastModifiedAt) {
+    for (const n of Object.values(nodes)) {
+      if (n.updatedAt > lastModifiedAt) lastModifiedAt = n.updatedAt;
+    }
+  }
 
   return {
     version: 1,
     rootId,
     zoomId,
     nodes,
+    deletedNodes,
+    lastModifiedAt,
     settings,
   };
 }
@@ -242,6 +268,7 @@ export class OutlineStore {
   snapshot() {
     return {
       nodes: deepClone(this.state.nodes),
+      deletedNodes: deepClone(this.state.deletedNodes || {}),
       zoomId: this.state.zoomId,
     };
   }
@@ -275,6 +302,7 @@ export class OutlineStore {
     this.redoStack.push(this.snapshot());
     const snap = this.undoStack.pop();
     this.state.nodes = snap.nodes;
+    this.state.deletedNodes = snap.deletedNodes || {};
     this.state.zoomId = this.state.nodes[snap.zoomId] ? snap.zoomId : this.state.rootId;
     this.lastUndoTag = '';
     this.rebuildParentMap();
@@ -287,6 +315,7 @@ export class OutlineStore {
     this.undoStack.push(this.snapshot());
     const snap = this.redoStack.pop();
     this.state.nodes = snap.nodes;
+    this.state.deletedNodes = snap.deletedNodes || {};
     this.state.zoomId = this.state.nodes[snap.zoomId] ? snap.zoomId : this.state.rootId;
     this.lastUndoTag = '';
     this.rebuildParentMap();
@@ -295,7 +324,26 @@ export class OutlineStore {
   }
 
   emit(meta = {}) {
+    if (!meta.skipSync) {
+      this.state.lastModifiedAt = Date.now();
+    }
     if (this.onChange) this.onChange(meta);
+  }
+
+  hasUnsyncedChanges() {
+    return (this.state.lastModifiedAt || 0) > (this.state.settings.lastSyncedModifiedAt || 0);
+  }
+
+  markSynced(syncedAt, modifiedAt = this.state.lastModifiedAt) {
+    this.state.settings.lastSyncedAt = syncedAt;
+    this.state.settings.lastSyncedModifiedAt = Math.max(modifiedAt || 0, this.state.settings.lastSyncedModifiedAt || 0);
+    this.save();
+  }
+
+  recordDeleted(id, at = Date.now()) {
+    if (id === this.state.rootId) return;
+    if (!this.state.deletedNodes) this.state.deletedNodes = {};
+    this.state.deletedNodes[id] = at;
   }
 
   getNode(id) {
@@ -481,9 +529,11 @@ export class OutlineStore {
     const parent = this.getParent(id);
     if (!parent) return false;
 
+    const now = Date.now();
     this.pushUndo();
     const idx = parent.children.indexOf(id);
     if (idx !== -1) parent.children.splice(idx, 1);
+    parent.updatedAt = now;
 
     const removeRecursive = (nid) => {
       const n = this.state.nodes[nid];
@@ -491,6 +541,7 @@ export class OutlineStore {
       for (const cid of n.children) removeRecursive(cid);
       delete this.state.nodes[nid];
       this.parentMap.delete(nid);
+      this.recordDeleted(nid, now);
     };
     removeRecursive(id);
 
@@ -533,6 +584,7 @@ export class OutlineStore {
 
     delete this.state.nodes[id];
     this.parentMap.delete(id);
+    this.recordDeleted(id, Date.now());
     this.emit({ type: 'merge', nodeId: prev.id });
     return { focusId: prev.id, caret: caretTarget };
   }
@@ -548,11 +600,13 @@ export class OutlineStore {
     const newParent = this.getNode(newParentId);
     if (!newParent) return false;
 
+    const now = Date.now();
     this.pushUndo();
     parent.children.splice(idx, 1);
+    parent.updatedAt = now;
     newParent.children.push(id);
     newParent.collapsed = false;
-    newParent.updatedAt = Date.now();
+    newParent.updatedAt = now;
     this.parentMap.set(id, newParentId);
     this.emit({ type: 'indent', nodeId: id });
     return true;
@@ -569,10 +623,12 @@ export class OutlineStore {
     const gpIdx = grandParent.children.indexOf(parent.id);
     if (pIdx === -1 || gpIdx === -1) return false;
 
+    const now = Date.now();
     this.pushUndo();
     parent.children.splice(pIdx, 1);
+    parent.updatedAt = now;
     grandParent.children.splice(gpIdx + 1, 0, id);
-    grandParent.updatedAt = Date.now();
+    grandParent.updatedAt = now;
     this.parentMap.set(id, grandParent.id);
     this.emit({ type: 'outdent', nodeId: id });
     return true;
@@ -614,11 +670,13 @@ export class OutlineStore {
 
     if (oldParent.id === newParent.id && oldIdx === insertIdx) return false;
 
+    const now = Date.now();
     this.pushUndo();
     oldParent.children.splice(oldIdx, 1);
+    oldParent.updatedAt = now;
     newParent.children.splice(insertIdx, 0, sourceId);
     newParent.collapsed = false;
-    newParent.updatedAt = Date.now();
+    newParent.updatedAt = now;
     this.parentMap.set(sourceId, newParent.id);
     this.emit({ type: 'move', nodeId: sourceId });
     return true;
@@ -659,23 +717,27 @@ export class OutlineStore {
   }
 
   clearCompleted() {
+    const now = Date.now();
     this.pushUndo();
     let count = 0;
     const prune = (parentId) => {
       const parent = this.getNode(parentId);
       if (!parent) return;
       const keep = [];
+      let changed = false;
       for (const cid of parent.children) {
         const child = this.getNode(cid);
         if (!child) continue;
         if (child.completed) {
           count += 1;
+          changed = true;
           const dropRec = (nid) => {
             const n = this.getNode(nid);
             if (!n) return;
             for (const sub of n.children) dropRec(sub);
             delete this.state.nodes[nid];
             this.parentMap.delete(nid);
+            this.recordDeleted(nid, now);
           };
           dropRec(cid);
         } else {
@@ -684,6 +746,7 @@ export class OutlineStore {
         }
       }
       parent.children = keep;
+      if (changed) parent.updatedAt = now;
     };
     prune(this.state.rootId);
     if (count > 0) {
@@ -693,15 +756,17 @@ export class OutlineStore {
     return count;
   }
 
-  replaceAllNodes(newState) {
+  replaceAllNodes(newState, { skipSync = false } = {}) {
     this.pushUndo();
+    const prevZoom = this.state.zoomId;
     const normalized = normalizeState({
       ...newState,
+      zoomId: newState?.nodes?.[prevZoom] ? prevZoom : newState?.zoomId,
       settings: { ...this.state.settings },
     });
     this.state = normalized;
     this.rebuildParentMap();
-    this.emit({ type: 'replace' });
+    this.emit({ type: 'replace', skipSync });
   }
 
   /**

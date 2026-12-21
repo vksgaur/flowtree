@@ -9,7 +9,15 @@ import {
   parseImportedContent,
   triggerDownload,
 } from './io.js';
-import { getSavedToken, setSavedToken, pushToGist, pullFromGist } from './sync.js';
+import {
+  getSavedToken,
+  setSavedToken,
+  pushToGist,
+  pullFromGist,
+  syncWithGist,
+  buildPairingLink,
+  parsePairingHash,
+} from './sync.js';
 
 // ==========================================================================
 // DOM References
@@ -36,6 +44,7 @@ const el = {
   openSyncBtn: document.getElementById('open-sync-btn'),
   syncBadge: document.getElementById('sync-badge'),
   syncQuickBtn: document.getElementById('sync-quick-btn'),
+  syncQuickLabel: document.getElementById('sync-quick-label'),
   themeToggleBtn: document.getElementById('theme-toggle-btn'),
   themeLabel: document.getElementById('theme-label'),
   openShortcutsBtn: document.getElementById('open-shortcuts-btn'),
@@ -83,7 +92,10 @@ const el = {
   syncGistInput: document.getElementById('sync-gist-input'),
   syncAutoInput: document.getElementById('sync-auto-input'),
   syncStatusMsg: document.getElementById('sync-status-msg'),
+  syncNowBtn: document.getElementById('sync-now-btn'),
   syncSaveBtn: document.getElementById('sync-save-btn'),
+  syncPairSection: document.getElementById('sync-pair-section'),
+  syncCopyLinkBtn: document.getElementById('sync-copy-link-btn'),
   syncPushBtn: document.getElementById('sync-push-btn'),
   syncPullBtn: document.getElementById('sync-pull-btn'),
   syncDisconnectBtn: document.getElementById('sync-disconnect-btn'),
@@ -107,6 +119,11 @@ let sidebarRefreshTimer = null;
 let paletteIndex = 0;
 let paletteItems = [];
 let pendingFocus = null; // { nodeId, field: 'text' | 'note', caret?: number | 'end' }
+let syncInFlight = false;
+let syncStatusKind = 'idle'; // 'idle' | 'syncing' | 'synced' | 'dirty' | 'offline' | 'error'
+let syncErrorText = '';
+let lastUserEditAt = 0;
+let lastAutoSyncAttemptAt = 0;
 
 const systemDarkMq = window.matchMedia('(prefers-color-scheme: dark)');
 
@@ -277,12 +294,15 @@ function scheduleSave() {
 }
 
 function scheduleAutoSync() {
+  lastUserEditAt = Date.now();
   const token = getSavedToken();
   const { gistId, gistAutoSync } = store.state.settings;
   if (!token || !gistId || !gistAutoSync) return;
+  syncStatusKind = navigator.onLine ? 'dirty' : 'offline';
+  updateSyncUI();
   clearTimeout(syncTimer);
   syncTimer = setTimeout(() => {
-    performPush({ silent: true });
+    performSync({ silent: true, source: 'auto-edit' });
   }, 4000);
 }
 
@@ -346,6 +366,39 @@ function updateSyncUI() {
   const connected = Boolean(getSavedToken() && store.state.settings.gistId);
   el.syncBadge.hidden = !connected;
   el.syncQuickBtn.hidden = !connected;
+  if (!connected) return;
+
+  let kind = syncStatusKind;
+  if (!navigator.onLine) {
+    kind = 'offline';
+  } else if (kind === 'idle') {
+    kind = store.hasUnsyncedChanges() ? 'dirty' : 'synced';
+  }
+
+  el.syncQuickBtn.className = 'sync-pill-btn';
+  if (kind === 'syncing') {
+    el.syncQuickBtn.classList.add('is-syncing');
+    el.syncQuickLabel.textContent = 'Syncing…';
+    el.syncQuickBtn.title = 'Syncing with GitHub Gist…';
+  } else if (kind === 'dirty') {
+    el.syncQuickBtn.classList.add('is-dirty');
+    el.syncQuickLabel.textContent = 'Pending';
+    el.syncQuickBtn.title = 'Unsynced local changes — click to sync now';
+  } else if (kind === 'offline') {
+    el.syncQuickBtn.classList.add('is-dirty');
+    el.syncQuickLabel.textContent = 'Offline';
+    el.syncQuickBtn.title = 'Offline — will sync automatically when reconnected';
+  } else if (kind === 'error') {
+    el.syncQuickBtn.classList.add('is-error');
+    el.syncQuickLabel.textContent = 'Sync error';
+    el.syncQuickBtn.title = syncErrorText || 'Sync failed — click to retry';
+  } else {
+    el.syncQuickLabel.textContent = 'Synced';
+    const rel = store.state.settings.lastSyncedAt
+      ? formatRelativeTime(store.state.settings.lastSyncedAt)
+      : 'just now';
+    el.syncQuickBtn.title = `Synced with GitHub Gist (${rel}) — click to sync now`;
+  }
 }
 
 function renderAll() {
@@ -1456,14 +1509,20 @@ el.clearCompletedBtn.addEventListener('click', () => {
 // ==========================================================================
 
 function openSyncDialog() {
-  el.syncTokenInput.value = getSavedToken();
-  el.syncGistInput.value = store.state.settings.gistId || '';
-  el.syncAutoInput.checked = Boolean(store.state.settings.gistAutoSync);
-  if (store.state.settings.lastSyncedAt) {
+  const token = getSavedToken();
+  const gistId = store.state.settings.gistId || '';
+  el.syncTokenInput.value = token;
+  el.syncGistInput.value = gistId;
+  el.syncAutoInput.checked = store.state.settings.gistAutoSync !== false;
+  el.syncPairSection.hidden = !(token && gistId);
+  if (syncStatusKind === 'error' && syncErrorText) {
+    el.syncStatusMsg.textContent = syncErrorText;
+    el.syncStatusMsg.className = 'sync-status-msg is-error';
+  } else if (store.state.settings.lastSyncedAt) {
     el.syncStatusMsg.textContent = `Last synced ${formatRelativeTime(store.state.settings.lastSyncedAt)}.`;
     el.syncStatusMsg.className = 'sync-status-msg is-ok';
   } else {
-    el.syncStatusMsg.textContent = 'Not synced yet.';
+    el.syncStatusMsg.textContent = 'Not synced yet — paste your token and click Sync now.';
     el.syncStatusMsg.className = 'sync-status-msg muted';
   }
   openDialog(el.syncDialog);
@@ -1475,79 +1534,205 @@ function saveSyncFields() {
   const gistAutoSync = el.syncAutoInput.checked;
   setSavedToken(token);
   store.updateSettings({ gistId, gistAutoSync }, true);
+  el.syncPairSection.hidden = !(token && gistId);
   updateSyncUI();
   return { token, gistId, gistAutoSync };
 }
 
-async function performPush({ silent = false } = {}) {
+function setSyncBusy(busy) {
+  syncInFlight = busy;
+  if (el.syncNowBtn) el.syncNowBtn.disabled = busy;
+  if (el.syncPushBtn) el.syncPushBtn.disabled = busy;
+  if (el.syncPullBtn) el.syncPullBtn.disabled = busy;
+}
+
+function setSyncDialogMsg(text, kind = 'muted') {
+  if (!el.syncDialog.open) return;
+  el.syncStatusMsg.textContent = text;
+  el.syncStatusMsg.className = `sync-status-msg ${kind}`;
+}
+
+async function performSync({ silent = false, source = 'manual' } = {}) {
+  if (syncInFlight) return;
   const token = el.syncDialog.open ? el.syncTokenInput.value.trim() : getSavedToken();
   const gistId = el.syncDialog.open ? el.syncGistInput.value.trim() : store.state.settings.gistId;
   if (!token) {
     if (!silent) {
-      el.syncStatusMsg.textContent = 'Please enter a GitHub token with gist scope.';
-      el.syncStatusMsg.className = 'sync-status-msg is-error';
+      setSyncDialogMsg('Please paste your GitHub Personal Access Token (gist scope).', 'is-error');
+    }
+    return;
+  }
+  if (!navigator.onLine) {
+    syncStatusKind = 'offline';
+    updateSyncUI();
+    if (!silent) {
+      setSyncDialogMsg('You are offline. Changes are saved locally and will sync when back online.', 'is-error');
+      showToast('Offline — will sync when reconnected', 'error');
     }
     return;
   }
 
+  // Defer background focus-pulls briefly while the user is actively typing
+  if (silent && source === 'focus' && Date.now() - lastUserEditAt < 2500) {
+    return;
+  }
+
+  lastAutoSyncAttemptAt = Date.now();
+  syncStatusKind = 'syncing';
+  syncErrorText = '';
+  setSyncBusy(true);
+  updateSyncUI();
+  if (!silent) setSyncDialogMsg('Syncing with your private GitHub Gist…', 'muted');
+
   try {
-    if (!silent) {
-      el.syncStatusMsg.textContent = 'Pushing to GitHub Gist…';
-      el.syncStatusMsg.className = 'sync-status-msg muted';
-      el.syncPushBtn.disabled = true;
-    }
-    const result = await pushToGist({ token, gistId, state: store.state });
+    const result = await syncWithGist({ token, gistId, state: store.state });
     setSavedToken(token);
-    store.updateSettings({ gistId: result.gistId, lastSyncedAt: result.syncedAt }, true);
+    store.updateSettings({ gistId: result.gistId }, true);
+
+    if (result.state && result.localChanged) {
+      const prevActive = activeNodeId;
+      const prevSel =
+        document.activeElement?.classList?.contains('node-text-input')
+          ? document.activeElement.selectionStart
+          : null;
+      store.replaceAllNodes(result.state, { skipSync: true });
+      if (prevActive && store.getNode(prevActive) && prevSel !== null) {
+        pendingFocus = { nodeId: prevActive, field: 'text', caret: prevSel };
+      }
+    }
+
+    store.markSynced(result.syncedAt, result.lastModifiedAt);
+    syncStatusKind = 'synced';
+    el.syncPairSection.hidden = false;
+
     if (el.syncDialog.open) {
       el.syncGistInput.value = result.gistId;
-      el.syncStatusMsg.textContent = result.created
-        ? `Created private Gist (${result.gistId}) and pushed!`
-        : `Pushed just now.`;
-      el.syncStatusMsg.className = 'sync-status-msg is-ok';
+      const msgMap = {
+        created: `Created private Gist (${result.gistId}) and synced!`,
+        merged: 'Merged changes from both devices and synced!',
+        pulled: 'Pulled latest changes from GitHub Gist.',
+        pushed: 'Pushed your latest changes to GitHub Gist.',
+        noop: 'Already up to date.',
+      };
+      setSyncDialogMsg(msgMap[result.action] || 'Synced!', 'is-ok');
     }
-    updateSyncUI();
-    if (!silent) showToast(result.created ? 'Created private GitHub Gist!' : 'Synced to GitHub Gist');
+
+    if (!silent) {
+      const toastMap = {
+        created: 'Created private GitHub Gist & synced!',
+        merged: 'Merged edits from both devices',
+        pulled: 'Pulled latest notes from GitHub',
+        pushed: 'Synced latest notes to GitHub',
+        noop: 'Already up to date',
+      };
+      showToast(toastMap[result.action] || 'Synced with GitHub Gist');
+    } else if (result.action === 'pulled' || result.action === 'merged') {
+      showToast(result.action === 'merged' ? 'Merged changes from your other device' : 'Updated from your other device');
+    }
   } catch (err) {
-    if (el.syncDialog.open) {
-      el.syncStatusMsg.textContent = err.message;
-      el.syncStatusMsg.className = 'sync-status-msg is-error';
-    }
+    syncStatusKind = 'error';
+    syncErrorText = err.message;
+    setSyncDialogMsg(err.message, 'is-error');
     if (!silent) showToast(err.message, 'error');
   } finally {
-    el.syncPushBtn.disabled = false;
+    setSyncBusy(false);
+    updateSyncUI();
+  }
+}
+
+async function performPush({ silent = false } = {}) {
+  if (syncInFlight) return;
+  const token = el.syncDialog.open ? el.syncTokenInput.value.trim() : getSavedToken();
+  const gistId = el.syncDialog.open ? el.syncGistInput.value.trim() : store.state.settings.gistId;
+  if (!token) {
+    if (!silent) setSyncDialogMsg('Please enter a GitHub token with gist scope.', 'is-error');
+    return;
+  }
+
+  try {
+    syncStatusKind = 'syncing';
+    setSyncBusy(true);
+    updateSyncUI();
+    if (!silent) setSyncDialogMsg('Force pushing to GitHub Gist…', 'muted');
+    const result = await pushToGist({ token, gistId, state: store.state });
+    setSavedToken(token);
+    store.updateSettings({ gistId: result.gistId }, true);
+    store.markSynced(result.syncedAt, result.lastModifiedAt);
+    syncStatusKind = 'synced';
+    el.syncPairSection.hidden = false;
+    if (el.syncDialog.open) {
+      el.syncGistInput.value = result.gistId;
+      setSyncDialogMsg(
+        result.created ? `Created private Gist (${result.gistId}) and pushed!` : 'Force pushed to GitHub Gist.',
+        'is-ok'
+      );
+    }
+    if (!silent) showToast(result.created ? 'Created private GitHub Gist!' : 'Force pushed to GitHub Gist');
+  } catch (err) {
+    syncStatusKind = 'error';
+    syncErrorText = err.message;
+    setSyncDialogMsg(err.message, 'is-error');
+    if (!silent) showToast(err.message, 'error');
+  } finally {
+    setSyncBusy(false);
+    updateSyncUI();
   }
 }
 
 async function performPull() {
+  if (syncInFlight) return;
   const token = el.syncTokenInput.value.trim() || getSavedToken();
   const gistId = el.syncGistInput.value.trim() || store.state.settings.gistId;
   try {
-    el.syncStatusMsg.textContent = 'Pulling from GitHub Gist…';
-    el.syncStatusMsg.className = 'sync-status-msg muted';
-    el.syncPullBtn.disabled = true;
+    syncStatusKind = 'syncing';
+    setSyncBusy(true);
+    updateSyncUI();
+    setSyncDialogMsg('Force pulling from GitHub Gist…', 'muted');
     const { state, syncedAt } = await pullFromGist({ token, gistId });
     setSavedToken(token);
-    store.updateSettings({ gistId, lastSyncedAt: syncedAt }, true);
-    store.replaceAllNodes(state);
-    el.syncStatusMsg.textContent = 'Pulled latest outline from GitHub Gist.';
-    el.syncStatusMsg.className = 'sync-status-msg is-ok';
-    updateSyncUI();
+    store.updateSettings({ gistId }, true);
+    store.replaceAllNodes(state, { skipSync: true });
+    store.markSynced(syncedAt, store.state.lastModifiedAt);
+    syncStatusKind = 'synced';
+    el.syncPairSection.hidden = false;
+    setSyncDialogMsg('Replaced local outline with latest GitHub Gist copy.', 'is-ok');
     showToast('Pulled outline from GitHub Gist');
   } catch (err) {
-    el.syncStatusMsg.textContent = err.message;
-    el.syncStatusMsg.className = 'sync-status-msg is-error';
+    syncStatusKind = 'error';
+    syncErrorText = err.message;
+    setSyncDialogMsg(err.message, 'is-error');
     showToast(err.message, 'error');
   } finally {
-    el.syncPullBtn.disabled = false;
+    setSyncBusy(false);
+    updateSyncUI();
   }
 }
 
+el.syncNowBtn.addEventListener('click', () => {
+  saveSyncFields();
+  performSync({ silent: false, source: 'manual' });
+});
+
 el.syncSaveBtn.addEventListener('click', () => {
   saveSyncFields();
-  el.syncStatusMsg.textContent = 'Settings saved in browser localStorage.';
-  el.syncStatusMsg.className = 'sync-status-msg is-ok';
+  setSyncDialogMsg('Settings saved in browser localStorage.', 'is-ok');
   showToast('Sync settings saved');
+});
+
+el.syncCopyLinkBtn.addEventListener('click', async () => {
+  const { token, gistId } = saveSyncFields();
+  if (!token || !gistId) {
+    setSyncDialogMsg('Sync once first so both your token and Gist ID are ready.', 'is-error');
+    return;
+  }
+  const link = buildPairingLink({ token, gistId });
+  try {
+    await navigator.clipboard.writeText(link);
+    setSyncDialogMsg('Copied private setup link! Open it on your other computer, then delete it from chat/notes.', 'is-ok');
+    showToast('Setup link copied to clipboard');
+  } catch {
+    window.prompt('Copy this private setup link and open it on your other computer:', link);
+  }
 });
 
 el.syncPushBtn.addEventListener('click', () => {
@@ -1556,18 +1741,25 @@ el.syncPushBtn.addEventListener('click', () => {
 });
 
 el.syncPullBtn.addEventListener('click', () => {
+  const ok = window.confirm('Overwrite your local notes on this device with the copy in GitHub Gist? (You can Undo with ⌘Z.)');
+  if (!ok) return;
   saveSyncFields();
   performPull();
 });
 
 el.syncDisconnectBtn.addEventListener('click', () => {
   setSavedToken('');
-  store.updateSettings({ gistId: '', gistAutoSync: false, lastSyncedAt: null }, true);
+  store.updateSettings(
+    { gistId: '', gistAutoSync: true, lastSyncedAt: null, lastSyncedModifiedAt: 0 },
+    true
+  );
+  syncStatusKind = 'idle';
+  syncErrorText = '';
   el.syncTokenInput.value = '';
   el.syncGistInput.value = '';
-  el.syncAutoInput.checked = false;
-  el.syncStatusMsg.textContent = 'Disconnected and cleared saved token.';
-  el.syncStatusMsg.className = 'sync-status-msg muted';
+  el.syncAutoInput.checked = true;
+  el.syncPairSection.hidden = true;
+  setSyncDialogMsg('Disconnected and cleared saved token.', 'muted');
   updateSyncUI();
   showToast('GitHub Sync disconnected');
 });
@@ -1654,7 +1846,7 @@ el.toggleCompletedBtn.addEventListener('click', () => {
 });
 el.openIoBtn.addEventListener('click', () => openDialog(el.ioDialog));
 el.openSyncBtn.addEventListener('click', openSyncDialog);
-el.syncQuickBtn.addEventListener('click', () => performPush({ silent: false }));
+el.syncQuickBtn.addEventListener('click', () => performSync({ silent: false, source: 'manual' }));
 el.themeToggleBtn.addEventListener('click', cycleTheme);
 el.openShortcutsBtn.addEventListener('click', () => openDialog(el.shortcutsDialog));
 
@@ -1772,9 +1964,49 @@ el.scrollContainer.addEventListener('scroll', () => {
   if (!el.nodeMenu.hidden) closeNodeMenu();
 }, { passive: true });
 
+// Auto-sync when tab becomes visible or device comes back online
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  const { gistId, gistAutoSync } = store.state.settings;
+  if (!getSavedToken() || !gistId || !gistAutoSync) return;
+  if (Date.now() - lastAutoSyncAttemptAt > 15000) {
+    performSync({ silent: true, source: 'focus' });
+  }
+});
+
+window.addEventListener('online', () => {
+  updateSyncUI();
+  const { gistId, gistAutoSync } = store.state.settings;
+  if (getSavedToken() && gistId && gistAutoSync) {
+    performSync({ silent: true, source: 'online' });
+  }
+});
+
+window.addEventListener('offline', () => {
+  updateSyncUI();
+});
+
 // ==========================================================================
 // Boot
 // ==========================================================================
 
 applySidebarVisibility();
+
+// Handle one-click device pairing link (`#sync=...`)
+const pairing = parsePairingHash();
+if (pairing) {
+  if (pairing.error) {
+    showToast(pairing.error, 'error');
+  } else {
+    setSavedToken(pairing.token);
+    store.updateSettings({ gistId: pairing.gistId, gistAutoSync: true }, true);
+    showToast('Device linked! Pulling your notes…');
+  }
+}
+
 renderAll();
+
+// Auto-pull latest notes on open if sync is configured
+if (getSavedToken() && store.state.settings.gistId && store.state.settings.gistAutoSync !== false) {
+  performSync({ silent: true, source: 'boot' });
+}

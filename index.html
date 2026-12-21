@@ -127,8 +127,9 @@
           <button id="collapse-all-btn" class="icon-btn desktop-only" type="button" title="Collapse all visible" aria-label="Collapse all">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 20 5-5 5 5"/><path d="m7 4 5 5 5-5"/></svg>
           </button>
-          <button id="sync-quick-btn" class="icon-btn" type="button" title="Sync with GitHub Gist" aria-label="Sync with GitHub Gist" hidden>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+          <button id="sync-quick-btn" class="sync-pill-btn" type="button" title="Sync with GitHub Gist" aria-label="Sync with GitHub Gist" hidden>
+            <svg class="sync-pill-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+            <span id="sync-quick-label" class="sync-pill-label desktop-only">Synced</span>
           </button>
         </div>
       </header>
@@ -246,33 +247,69 @@
   <!-- GitHub Gist Sync Dialog -->
   <dialog id="sync-dialog" class="dialog modal-dialog" aria-labelledby="sync-title">
     <div class="modal-header">
-      <h2 id="sync-title">GitHub Gist Sync</h2>
+      <div class="sync-title-wrap">
+        <h2 id="sync-title">GitHub Gist Sync</h2>
+        <span class="free-pill">100% free</span>
+      </div>
       <button class="icon-btn" type="button" data-close-dialog="sync-dialog" aria-label="Close">×</button>
     </div>
     <div class="modal-body">
-      <p class="muted">
-        Optionally sync your outline across devices using a <strong>private GitHub Gist</strong>.
-        Your token stays strictly in this browser's <code>localStorage</code> and talks directly to <code>api.github.com</code>.
+      <p class="muted" style="margin-top: 0;">
+        Sync seamlessly across all your computers using a <strong>private GitHub Gist on your free GitHub account</strong>.
+        No paid plan needed — your token stays only in this browser's <code>localStorage</code>.
       </p>
-      <div class="form-field">
-        <label for="sync-token-input">GitHub Personal Access Token (<code>gist</code> scope)</label>
+
+      <div class="sync-step-box">
+        <div class="sync-step-header">
+          <span class="sync-step-num">1</span>
+          <span>Create a free token with only the <code>gist</code> scope</span>
+        </div>
+        <a id="sync-create-token-link" class="btn btn-sm" href="https://github.com/settings/tokens/new?description=FlowTree+Sync&scopes=gist" target="_blank" rel="noopener noreferrer">
+          Open GitHub token page ↗
+        </a>
+      </div>
+
+      <div class="form-field" style="margin-top: 14px;">
+        <label for="sync-token-input">2. Paste your Personal Access Token</label>
         <input id="sync-token-input" type="password" placeholder="ghp_…" autocomplete="off" />
       </div>
       <div class="form-field">
-        <label for="sync-gist-input">Gist ID <span class="muted">(leave blank to create a new private Gist)</span></label>
-        <input id="sync-gist-input" type="text" placeholder="Auto-created on first push" autocomplete="off" />
+        <label for="sync-gist-input">Gist ID <span class="muted">(leave blank to auto-create a private Gist)</span></label>
+        <input id="sync-gist-input" type="text" placeholder="Auto-created on first sync" autocomplete="off" />
       </div>
       <label class="checkbox-label">
-        <input id="sync-auto-input" type="checkbox" />
-        <span>Auto-push changes 4 seconds after editing</span>
+        <input id="sync-auto-input" type="checkbox" checked />
+        <span>Auto-sync across devices (pulls on open/focus, merges edits safely, pushes after changes)</span>
       </label>
+
       <div id="sync-status-msg" class="sync-status-msg muted"></div>
+
       <div class="btn-row">
+        <button id="sync-now-btn" class="btn btn-primary" type="button">Sync now</button>
         <button id="sync-save-btn" class="btn" type="button">Save settings</button>
-        <button id="sync-push-btn" class="btn btn-primary" type="button">Push to GitHub</button>
-        <button id="sync-pull-btn" class="btn" type="button">Pull from GitHub</button>
-        <button id="sync-disconnect-btn" class="btn btn-danger-outline" type="button">Disconnect</button>
       </div>
+
+      <hr class="modal-divider" />
+
+      <section class="modal-section" id="sync-pair-section">
+        <h3>Set up another computer</h3>
+        <p class="muted">
+          Copies a private one-click link (credentials stay in the URL <code>#hash</code>, never sent to GitHub Pages).
+          Treat it like a password and delete it after opening on your other device.
+        </p>
+        <div class="btn-row">
+          <button id="sync-copy-link-btn" class="btn" type="button">Copy setup link for another device</button>
+        </div>
+      </section>
+
+      <details class="sync-advanced">
+        <summary>Advanced overrides</summary>
+        <div class="btn-row" style="margin-top: 8px;">
+          <button id="sync-push-btn" class="btn" type="button">Force push (overwrite Gist)</button>
+          <button id="sync-pull-btn" class="btn" type="button">Force pull (overwrite local)</button>
+          <button id="sync-disconnect-btn" class="btn btn-danger-outline" type="button">Disconnect</button>
+        </div>
+      </details>
     </div>
   </dialog>
 
