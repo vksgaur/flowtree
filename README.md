@@ -10,6 +10,12 @@ A fast, minimalist, local-first personal outliner inspired by Workflowy. Zero bu
 - **Drag and drop** any bullet dot to reorder or nest items under another bullet
 - **Rich inline formatting** — clickable `#tags`, `@mentions`, URLs, `**bold**`, `*italic*`, `` `code` ``, and `~~strikethrough~~` (safely rendered without HTML injection)
 - **`[[Wiki-Links]]` & Backlinks** — type `[[` for typo-tolerant fuzzy suggestions across existing nodes & previously referenced concepts (preventing duplicate spellings); click any link to jump to or auto-create a blank concept node under `Concepts`, and view **Linked references** & **Unlinked mentions** at the bottom of any zoomed node
+- **Daily Journal (`Today` / `⌘/Ctrl+D`)** — one click creates or opens `Journal › YYYY-MM-DD (Day)`
+- **Slash Commands (`/`)** — quick-insert `/today`, `/date`, `/tomorrow`, `/time`, `/concept`, `/note`, `/done`, or `/star`
+- **Due Dates & Upcoming** — type `@YYYY-MM-DD` (or `//YYYY-MM-DD`) for color-coded Overdue / Today / Upcoming badges and a live **Upcoming** sidebar list
+- **Collapsed Count & Progress Pills** — subtle `4` or `2/5` pills next to collapsed parent bullets
+- **Smart Wrap** — select text and press `*`, `` ` ``, `~`, `[`, `(`, or `"` to wrap it
+- **Focus / Zen Mode (`⇧⌘F`)**, **Browser Back/Forward & Bookmarkable Links (`#node=id`)**, **Copy link to bullet**, **Offline Service Worker (`sw.js`)**, and **Clean Print / PDF Styling**
 - **Instant search & tag filtering** with match highlighting and ancestor context preserved
 - **Quick Jump / Command Palette** (`⌘/Ctrl+K`) to jump to any bullet or run workspace commands
 - **Starred pins & live `#tags` sidebar**

@@ -1,6 +1,13 @@
 // FlowTree — Normalized Tree Store, Persistence & Undo/Redo
 
-import { plainPreview, extractWikiLinks } from './parser.js';
+import {
+  plainPreview,
+  extractWikiLinks,
+  formatIsoDate,
+  formatJournalTitle,
+  extractDates,
+  describeDueDate,
+} from './parser.js';
 
 export const STORAGE_KEY = 'flowtree.data.v1';
 export const SYNC_TOKEN_KEY = 'flowtree.github.token';
@@ -1044,5 +1051,82 @@ export class OutlineStore {
       return true;
     }
     return false;
+  }
+
+  /**
+   * Returns the top-level "Journal" container node, creating it under root if needed.
+   */
+  ensureJournalFolder() {
+    const root = this.getRoot();
+    if (!root) return null;
+    for (const cid of root.children) {
+      const child = this.getNode(cid);
+      if (child && plainPreview(child.text).toLowerCase() === 'journal') {
+        return child;
+      }
+    }
+    return this.insertChild(root.id, 0, 'Journal', {
+      note: 'Daily notes created with Today (⌘/Ctrl+D).',
+    });
+  }
+
+  /**
+   * Finds or creates today's daily note inside "Journal" (newest day first).
+   * Returns `{ node, created }`.
+   */
+  openDailyNote(date = new Date()) {
+    const folder = this.ensureJournalFolder();
+    if (!folder) return null;
+    const iso = formatIsoDate(date);
+    for (const cid of folder.children) {
+      const child = this.getNode(cid);
+      if (child && plainPreview(child.text).startsWith(iso)) {
+        return { node: child, created: false };
+      }
+    }
+    const created = this.insertChild(folder.id, 0, formatJournalTitle(date));
+    return { node: created, created: true };
+  }
+
+  /**
+   * Counts all descendant nodes (total & completed) under `nodeId`.
+   */
+  getSubtreeStats(nodeId) {
+    const node = this.getNode(nodeId);
+    if (!node) return { total: 0, completed: 0 };
+    let total = 0;
+    let completed = 0;
+    const walk = (id) => {
+      const n = this.getNode(id);
+      if (!n) return;
+      for (const cid of n.children) {
+        const child = this.getNode(cid);
+        if (!child) continue;
+        total += 1;
+        if (child.completed) completed += 1;
+        walk(cid);
+      }
+    };
+    walk(nodeId);
+    return { total, completed };
+  }
+
+  /**
+   * Returns uncompleted nodes containing `@YYYY-MM-DD` or `//YYYY-MM-DD` dates,
+   * sorted chronologically (overdue first).
+   */
+  getUpcomingDates() {
+    const items = [];
+    for (const node of Object.values(this.state.nodes)) {
+      if (node.id === this.state.rootId || node.completed) continue;
+      const dates = [...extractDates(node.text), ...extractDates(node.note)];
+      if (!dates.length) continue;
+      // Pick the earliest date on the node
+      dates.sort((a, b) => a.iso.localeCompare(b.iso));
+      const { iso, token } = dates[0];
+      const { label, status } = describeDueDate(iso);
+      items.push({ node, iso, token, label, status });
+    }
+    return items.sort((a, b) => a.iso.localeCompare(b.iso) || a.node.text.localeCompare(b.node.text));
   }
 }

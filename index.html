@@ -53,6 +53,16 @@
             <span>Home</span>
             <span id="home-count" class="nav-count"></span>
           </button>
+          <button id="nav-today-btn" class="nav-item" type="button" title="Open today's daily note (⌘D)">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="3"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/></svg>
+            <span>Today</span>
+            <kbd class="nav-kbd">⌘D</kbd>
+          </button>
+        </div>
+
+        <div class="nav-section" id="upcoming-section" hidden>
+          <div class="nav-section-label">Upcoming</div>
+          <ul id="upcoming-list" class="sidebar-list" aria-label="Upcoming due dates"></ul>
         </div>
 
         <div class="nav-section" id="starred-section">
@@ -127,6 +137,9 @@
           <button id="collapse-all-btn" class="icon-btn desktop-only" type="button" title="Collapse all visible" aria-label="Collapse all">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 20 5-5 5 5"/><path d="m7 4 5 5 5-5"/></svg>
           </button>
+          <button id="zen-toggle-btn" class="icon-btn desktop-only" type="button" title="Focus mode (⇧⌘F)" aria-label="Toggle focus mode">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+          </button>
           <button id="sync-quick-btn" class="sync-pill-btn" type="button" title="Sync with GitHub Gist" aria-label="Sync with GitHub Gist" hidden>
             <svg class="sync-pill-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
             <span id="sync-quick-label" class="sync-pill-label desktop-only">Synced</span>
@@ -195,12 +208,19 @@
     <button role="menuitem" data-menu="complete" type="button" id="menu-complete-label">Mark complete <kbd>⌘↵</kbd></button>
     <button role="menuitem" data-menu="duplicate" type="button">Duplicate</button>
     <button role="menuitem" data-menu="copy-md" type="button">Copy as Markdown</button>
+    <button role="menuitem" data-menu="copy-link" type="button">Copy link to bullet</button>
     <div class="menu-sep"></div>
     <button role="menuitem" data-menu="delete" type="button" class="danger">Delete <kbd>⌫</kbd></button>
   </div>
 
   <!-- Inline [[Wiki-Link]] Suggestion Popover -->
   <div id="wiki-picker" class="wiki-picker" role="listbox" aria-label="Link to concept" hidden></div>
+
+  <!-- Inline Slash Command Popover -->
+  <div id="slash-picker" class="wiki-picker" role="listbox" aria-label="Insert command" hidden></div>
+
+  <!-- Zen / Focus Mode Exit Button -->
+  <button id="zen-exit-btn" class="zen-exit-btn" type="button" title="Exit focus mode (⇧⌘F or Esc)">Exit focus mode</button>
 
   <!-- Command Palette Dialog -->
   <dialog id="palette-dialog" class="dialog palette-dialog" aria-label="Quick jump and commands">
@@ -353,16 +373,16 @@
         <h3>Navigation &amp; View</h3>
         <dl class="shortcut-list">
           <div><dt>Move between bullets</dt><dd><kbd>↑</kbd> / <kbd>↓</kbd></dd></div>
+          <div><dt>Today's journal</dt><dd><kbd>⌘</kbd> <kbd>D</kbd></dd></div>
           <div><dt>Zoom into bullet</dt><dd>Click dot or <kbd>⌘</kbd> <kbd>]</kbd></dd></div>
           <div><dt>Zoom out</dt><dd><kbd>⌘</kbd> <kbd>[</kbd></dd></div>
-          <div><dt>Expand / collapse</dt><dd><kbd>⌘</kbd> <kbd>.</kbd></dd></div>
+          <div><dt>Focus / Zen mode</dt><dd><kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>F</kbd></dd></div>
           <div><dt>Quick jump &amp; actions</dt><dd><kbd>⌘</kbd> <kbd>K</kbd></dd></div>
           <div><dt>Search</dt><dd><kbd>⌘</kbd> <kbd>F</kbd> or <kbd>/</kbd></dd></div>
           <div><dt>Toggle sidebar</dt><dd><kbd>⌘</kbd> <kbd>\</kbd></dd></div>
-          <div><dt>Show shortcuts</dt><dd><kbd>?</kbd></dd></div>
         </dl>
         <h3 style="margin-top: 1.25rem;">Inline formatting &amp; links</h3>
-        <p class="muted">Type <code>[[Concept]]</code> to link/create reference nodes with fuzzy suggestions &amp; backlinks. Also supports <code>#tag</code>, <code>@person</code>, <code>**bold**</code>, <code>*italic*</code>, <code>`code`</code>, <code>~~strike~~</code>, and <code>https://</code> links.</p>
+        <p class="muted">Type <code>[[Concept]]</code> for wiki-links &amp; backlinks, <code>/</code> for quick commands (<code>/today</code>, <code>/time</code>, <code>/concept</code>), <code>@YYYY-MM-DD</code> for due dates, <code>#tag</code>, <code>@person</code>, <code>**bold**</code>, <code>*italic*</code>, <code>`code`</code>, <code>~~strike~~</code>, or select text and press <code>*</code> / <code>`</code> / <code>~</code> / <code>[</code> to wrap.</p>
       </div>
     </div>
   </dialog>

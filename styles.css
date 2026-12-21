@@ -1986,3 +1986,222 @@ code {
     animation-duration: 0.01ms !important;
   }
 }
+
+/* ==========================================================================
+   Sidebar Shortcuts & Upcoming Dates
+   ========================================================================== */
+
+.nav-kbd {
+  margin-left: auto;
+  font-size: 10.5px;
+  padding: 0 5px;
+  color: var(--text-muted);
+  border-color: var(--border-subtle);
+}
+
+.upcoming-date-pill {
+  margin-left: auto;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.upcoming-date-pill.is-overdue {
+  color: var(--danger);
+  background: var(--danger-bg);
+}
+
+.upcoming-date-pill.is-today {
+  color: var(--star-color);
+  background: rgba(217, 130, 24, 0.14);
+}
+
+.upcoming-date-pill.is-upcoming {
+  color: var(--text-secondary);
+  background: var(--bg-hover);
+}
+
+/* Inline Due Date Badges */
+.inline-date {
+  display: inline;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 0.88em;
+  font-weight: 550;
+  cursor: pointer;
+  transition: opacity 110ms ease;
+}
+
+.inline-date:hover {
+  opacity: 0.82;
+}
+
+.inline-date.is-overdue {
+  color: var(--danger);
+  background: var(--danger-bg);
+}
+
+.inline-date.is-today {
+  color: var(--star-color);
+  background: rgba(217, 130, 24, 0.14);
+}
+
+.inline-date.is-upcoming {
+  color: var(--text-secondary);
+  background: var(--bg-code);
+}
+
+/* Collapsed Parent Child Count / Progress Pill */
+.child-count-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 19px;
+  margin-left: 7px;
+  margin-top: 3px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  background: var(--bg-hover);
+  flex-shrink: 0;
+  transition: background 110ms ease, color 110ms ease;
+}
+
+.child-count-pill:hover {
+  background: var(--bg-active);
+  color: var(--accent);
+}
+
+.child-count-pill.is-all-done {
+  color: var(--success);
+  background: rgba(26, 127, 76, 0.11);
+}
+
+/* ==========================================================================
+   Zen / Focus Mode
+   ========================================================================== */
+
+.zen-exit-btn {
+  position: fixed;
+  top: 14px;
+  right: 16px;
+  z-index: 50;
+  display: none;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--text-secondary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-menu);
+  opacity: 0.72;
+  transition: opacity 150ms ease, color 120ms ease;
+}
+
+.zen-exit-btn:hover {
+  opacity: 1;
+  color: var(--text-primary);
+}
+
+.app-shell.zen-mode .sidebar {
+  width: 0 !important;
+  border-right-color: transparent !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+.app-shell.zen-mode .topbar {
+  opacity: 0;
+  height: 0;
+  overflow: hidden;
+  border-bottom-color: transparent;
+  pointer-events: none;
+}
+
+.app-shell.zen-mode .zen-exit-btn {
+  display: inline-flex;
+  align-items: center;
+}
+
+.app-shell.zen-mode .scroll-container {
+  padding-top: 64px;
+}
+
+.app-shell.zen-mode .node-row {
+  opacity: 0.44;
+  transition: opacity 160ms ease;
+}
+
+.app-shell.zen-mode .node-row:hover,
+.app-shell.zen-mode .node-row:focus-within,
+.app-shell.zen-mode .node-row.is-editing {
+  opacity: 1;
+}
+
+/* ==========================================================================
+   Print / PDF Styles
+   ========================================================================== */
+
+@media print {
+  html,
+  body,
+  .app-shell,
+  .main-pane,
+  .scroll-container {
+    height: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #111111 !important;
+  }
+
+  .sidebar,
+  .sidebar-backdrop,
+  .topbar,
+  .mobile-toolbar,
+  .node-actions,
+  .toggle-btn,
+  .add-item-btn,
+  .node-menu,
+  .wiki-picker,
+  .zen-exit-btn,
+  .toast-container,
+  .unlinked-details,
+  .zoom-star-btn,
+  dialog {
+    display: none !important;
+  }
+
+  .scroll-container {
+    padding: 0 !important;
+  }
+
+  .document-column {
+    max-width: 100% !important;
+  }
+
+  .node-row {
+    opacity: 1 !important;
+    break-inside: avoid;
+  }
+
+  .node-children {
+    border-left-color: #d4d4d4 !important;
+  }
+
+  .inline-link {
+    color: #111111 !important;
+  }
+
+  .backlink-card {
+    background: #fafafa !important;
+    border-color: #e0e0e0 !important;
+    break-inside: avoid;
+  }
+}

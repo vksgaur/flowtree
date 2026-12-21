@@ -2,9 +2,49 @@
 // Supports: https/http URLs, #tags, @mentions, **bold**, *italic*, ~~strike~~, `code`, and search highlighting.
 
 const TOKEN_RE =
-  /(\[\[[^\]\n]+\]\]|`[^`\n]+`|\*\*[^*\n]+\*\*|~~[^~\n]+~~|\*(?!\s)[^*\n]+(?<!\s)\*|https?:\/\/[^\s<>()]+|(?<=^|[\s(])#[a-zA-Z0-9][\w-]*|(?<=^|[\s(])@[a-zA-Z0-9][\w-]*)/g;
+  /(\[\[[^\]\n]+\]\]|`[^`\n]+`|\*\*[^*\n]+\*\*|~~[^~\n]+~~|\*(?!\s)[^*\n]+(?<!\s)\*|https?:\/\/[^\s<>()]+|(?<=^|[\s(])(?:@|\/\/)\d{4}-\d{2}-\d{2}(?=$|[\s).,;:!?])|(?<=^|[\s(])#[a-zA-Z0-9][\w-]*|(?<=^|[\s(])@[a-zA-Z0-9][\w-]*)/g;
 
 const WIKI_RE = /\[\[([^\]\n]+)\]\]/g;
+const DATE_RE = /(?:^|[\s(])((?:@|\/\/)(\d{4}-\d{2}-\d{2}))(?=$|[\s).,;:!?])/g;
+
+export function formatIsoDate(date = new Date()) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function formatJournalTitle(date = new Date()) {
+  const weekday = date.toLocaleDateString('en-US', { weekday: 'short' });
+  return `${formatIsoDate(date)} (${weekday})`;
+}
+
+export function describeDueDate(isoDate) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate || '');
+  if (!m) return { label: isoDate, status: 'upcoming' };
+  const target = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const diffDays = Math.round((target.getTime() - today.getTime()) / (24 * 60 * 60 * 1000));
+
+  if (diffDays === 0) return { label: 'Today', status: 'today' };
+  if (diffDays === 1) return { label: 'Tomorrow', status: 'upcoming' };
+  if (diffDays === -1) return { label: 'Yesterday', status: 'overdue' };
+  const short = target.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  if (diffDays < 0) return { label: short, status: 'overdue' };
+  return { label: short, status: 'upcoming' };
+}
+
+export function extractDates(text) {
+  if (!text) return [];
+  const results = [];
+  DATE_RE.lastIndex = 0;
+  let m;
+  while ((m = DATE_RE.exec(text)) !== null) {
+    results.push({ token: m[1], iso: m[2] });
+  }
+  return results;
+}
 
 function appendHighlightedText(parent, text, queryLower) {
   if (!text) return;
@@ -105,6 +145,23 @@ export function renderRichText(
       });
       container.appendChild(a);
       if (trailing) appendHighlightedText(container, trailing, queryLower);
+    } else if (/^(?:@|\/\/)\d{4}-\d{2}-\d{2}$/.test(token)) {
+      const iso = token.startsWith('//') ? token.slice(2) : token.slice(1);
+      const { label, status } = describeDueDate(iso);
+      const span = document.createElement('span');
+      span.className = `inline-date is-${status}`;
+      span.setAttribute('role', 'button');
+      span.tabIndex = -1;
+      span.title = `Due ${iso} — click to filter`;
+      appendHighlightedText(span, label, queryLower);
+      span.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+      });
+      span.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (onTagClick) onTagClick(token);
+      });
+      container.appendChild(span);
     } else if (token.startsWith('#')) {
       const span = document.createElement('span');
       span.className = 'inline-tag';

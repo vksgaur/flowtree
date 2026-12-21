@@ -1,7 +1,13 @@
 // FlowTree — Main UI Controller & Interaction Engine
 
 import { OutlineStore, buildDemoState } from './store.js';
-import { renderRichText, plainPreview, fuzzyMatchScore } from './parser.js';
+import {
+  renderRichText,
+  plainPreview,
+  fuzzyMatchScore,
+  formatIsoDate,
+  formatJournalTitle,
+} from './parser.js';
 import {
   exportJSON,
   exportOPML,
@@ -32,6 +38,9 @@ const el = {
   brandBtn: document.getElementById('brand-btn'),
   sidebarPaletteBtn: document.getElementById('sidebar-palette-btn'),
   navHomeBtn: document.getElementById('nav-home-btn'),
+  navTodayBtn: document.getElementById('nav-today-btn'),
+  upcomingSection: document.getElementById('upcoming-section'),
+  upcomingList: document.getElementById('upcoming-list'),
   homeCount: document.getElementById('home-count'),
   starredList: document.getElementById('starred-list'),
   starredEmpty: document.getElementById('starred-empty'),
@@ -58,6 +67,8 @@ const el = {
   redoBtn: document.getElementById('redo-btn'),
   expandAllBtn: document.getElementById('expand-all-btn'),
   collapseAllBtn: document.getElementById('collapse-all-btn'),
+  zenToggleBtn: document.getElementById('zen-toggle-btn'),
+  zenExitBtn: document.getElementById('zen-exit-btn'),
 
   scrollContainer: document.getElementById('scroll-container'),
   zoomHeader: document.getElementById('zoom-header'),
@@ -75,6 +86,7 @@ const el = {
   unlinkedSummary: document.getElementById('unlinked-summary'),
   unlinkedList: document.getElementById('unlinked-list'),
   wikiPicker: document.getElementById('wiki-picker'),
+  slashPicker: document.getElementById('slash-picker'),
 
   mobileToolbar: document.getElementById('mobile-toolbar'),
 
@@ -131,6 +143,9 @@ let syncErrorText = '';
 let lastUserEditAt = 0;
 let lastAutoSyncAttemptAt = 0;
 let wikiPickerState = null; // { textarea, nodeId, field, startIdx, query, items, index }
+let slashPickerState = null; // { textarea, nodeId, field, startIdx, query, items, index }
+let isZenMode = false;
+let suppressHistoryPush = false;
 
 const systemDarkMq = window.matchMedia('(prefers-color-scheme: dark)');
 
@@ -278,8 +293,50 @@ const store = new OutlineStore((meta) => {
   }
 
   renderAll();
+  if (meta.type === 'zoom' && !suppressHistoryPush) {
+    syncZoomHash(meta.nodeId);
+  }
   if (!meta.skipSync) scheduleAutoSync();
 });
+
+function syncZoomHash(nodeId, { replace = false } = {}) {
+  try {
+    const base = `${window.location.pathname}${window.location.search}`;
+    const targetUrl = !nodeId || nodeId === store.state.rootId ? base : `${base}#node=${encodeURIComponent(nodeId)}`;
+    const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (currentUrl === targetUrl) return;
+    if (replace) {
+      window.history.replaceState({ nodeId }, '', targetUrl);
+    } else {
+      window.history.pushState({ nodeId }, '', targetUrl);
+    }
+  } catch {
+    // ignore history errors
+  }
+}
+
+function toggleZenMode(forceValue) {
+  isZenMode = typeof forceValue === 'boolean' ? forceValue : !isZenMode;
+  el.app.classList.toggle('zen-mode', isZenMode);
+  if (isZenMode) {
+    closeWikiPicker();
+    closeSlashPicker();
+    closeNodeMenu();
+  }
+}
+
+function openTodayJournal() {
+  const res = store.openDailyNote(new Date());
+  if (!res) return;
+  setSearchQuery('');
+  if (isMobileViewport()) toggleSidebar(false);
+  store.setZoom(res.node.id);
+  if (res.created) {
+    showToast(`Created daily note “${res.node.text}”`);
+    const created = store.insertChild(res.node.id, 0, '');
+    if (created) focusNodeField(created.id, 'text', 0);
+  }
+}
 
 function scheduleSave() {
   el.saveStatus.textContent = 'Saving…';
@@ -624,6 +681,7 @@ function updateWikiPicker(textarea, nodeId, field) {
     return;
   }
 
+  closeSlashPicker();
   const items = getWikiSuggestions(match.query, nodeId);
   if (!items.length) {
     closeWikiPicker();
@@ -784,6 +842,255 @@ function handleWikiPickerKeydown(e) {
   return false;
 }
 
+// ==========================================================================
+// Inline Slash Command Picker (`/today`, `/time`, `/concept`, etc.)
+// ==========================================================================
+
+function findSlashQueryAtCursor(textarea) {
+  const pos = textarea.selectionStart ?? 0;
+  if (pos !== (textarea.selectionEnd ?? pos)) return null;
+  const before = textarea.value.slice(0, pos);
+  const m = /(?:^|[\s(])\/([a-zA-Z]*)$/.exec(before);
+  if (!m) return null;
+  const query = m[1] || '';
+  const startIdx = pos - query.length - 1;
+  // Don't trigger inside URLs (e.g. https://...)
+  if (startIdx > 0 && before[startIdx - 1] === '/') return null;
+  return { startIdx, query };
+}
+
+function getSlashCommands(query) {
+  const q = (query || '').trim().toLowerCase();
+  const now = new Date();
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  const todayIso = formatIsoDate(now);
+  const tomorrowIso = formatIsoDate(tomorrow);
+  const timeStr = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const journalTitle = formatJournalTitle(now);
+
+  const all = [
+    { id: 'today', title: 'Today journal link', sub: `Insert [[${journalTitle}]]`, insert: `[[${journalTitle}]] ` },
+    { id: 'date', title: 'Due today', sub: `Insert @${todayIso}`, insert: `@${todayIso} ` },
+    { id: 'tomorrow', title: 'Due tomorrow', sub: `Insert @${tomorrowIso}`, insert: `@${tomorrowIso} ` },
+    { id: 'time', title: 'Current time', sub: `Insert ${timeStr}`, insert: `${timeStr} ` },
+    { id: 'concept', title: 'Link concept', sub: 'Open [[wiki-link]] suggestions', insert: '[[', openWiki: true },
+    { id: 'note', title: 'Add / edit note', sub: 'Open note field on this bullet', action: 'note' },
+    { id: 'done', title: 'Toggle complete', sub: 'Check off this bullet', action: 'done' },
+    { id: 'star', title: 'Toggle star', sub: 'Pin bullet to sidebar', action: 'star' },
+  ];
+
+  if (!q) return all;
+  return all.filter(
+    (c) => c.id.includes(q) || c.title.toLowerCase().includes(q) || c.sub.toLowerCase().includes(q)
+  );
+}
+
+function updateSlashPicker(textarea, nodeId, field) {
+  if (wikiPickerState) {
+    closeSlashPicker();
+    return;
+  }
+  const match = findSlashQueryAtCursor(textarea);
+  if (!match) {
+    closeSlashPicker();
+    return;
+  }
+  const items = getSlashCommands(match.query);
+  if (!items.length) {
+    closeSlashPicker();
+    return;
+  }
+  slashPickerState = {
+    textarea,
+    nodeId,
+    field,
+    startIdx: match.startIdx,
+    query: match.query,
+    items,
+    index: 0,
+  };
+  renderSlashPicker();
+  positionPopoverUnder(el.slashPicker, textarea);
+}
+
+function positionPopoverUnder(popover, textarea) {
+  const rect = textarea.getBoundingClientRect();
+  const w = Math.min(320, window.innerWidth - 24);
+  let left = Math.min(rect.left, window.innerWidth - w - 12);
+  left = Math.max(12, left);
+  const h = popover.offsetHeight || 220;
+  let top = rect.bottom + 6;
+  if (top + h > window.innerHeight - 12 && rect.top - h - 6 > 12) {
+    top = rect.top - h - 6;
+  }
+  popover.style.left = `${left}px`;
+  popover.style.top = `${top}px`;
+}
+
+function renderSlashPicker() {
+  if (!slashPickerState) return;
+  el.slashPicker.textContent = '';
+
+  const hint = document.createElement('div');
+  hint.className = 'wiki-picker-hint';
+  hint.textContent = 'Quick insert';
+  el.slashPicker.appendChild(hint);
+
+  slashPickerState.items.forEach((item, idx) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `wiki-picker-item${idx === slashPickerState.index ? ' is-selected' : ''}`;
+    btn.setAttribute('role', 'option');
+    btn.setAttribute('aria-selected', String(idx === slashPickerState.index));
+
+    const main = document.createElement('div');
+    main.className = 'wiki-picker-main';
+    const title = document.createElement('div');
+    title.className = 'wiki-picker-title';
+    title.textContent = `/${item.id} — ${item.title}`;
+    const sub = document.createElement('div');
+    sub.className = 'wiki-picker-sub';
+    sub.textContent = item.sub;
+    main.append(title, sub);
+    btn.appendChild(main);
+
+    btn.addEventListener('mousedown', (e) => e.preventDefault());
+    btn.addEventListener('mouseenter', () => {
+      if (!slashPickerState) return;
+      slashPickerState.index = idx;
+      highlightSlashPicker();
+    });
+    btn.addEventListener('click', () => acceptSlashCommand(item));
+
+    el.slashPicker.appendChild(btn);
+  });
+
+  el.slashPicker.hidden = false;
+}
+
+function highlightSlashPicker() {
+  if (!slashPickerState) return;
+  const btns = el.slashPicker.querySelectorAll('.wiki-picker-item');
+  btns.forEach((b, i) => {
+    const active = i === slashPickerState.index;
+    b.classList.toggle('is-selected', active);
+    b.setAttribute('aria-selected', String(active));
+    if (active) b.scrollIntoView({ block: 'nearest' });
+  });
+}
+
+function acceptSlashCommand(item) {
+  if (!slashPickerState || !item) return;
+  const { textarea, nodeId, field, startIdx } = slashPickerState;
+  const cursor = textarea.selectionStart ?? textarea.value.length;
+  const before = textarea.value.slice(0, startIdx);
+  const after = textarea.value.slice(cursor);
+  const insertText = item.insert || '';
+  const nextVal = `${before}${insertText}${after}`;
+  const nextCaret = before.length + insertText.length;
+
+  textarea.value = nextVal;
+  textarea.setSelectionRange(nextCaret, nextCaret);
+  if (field === 'note') {
+    store.updateNote(nodeId, nextVal);
+  } else {
+    store.updateText(nodeId, nextVal);
+  }
+  autoResizeTextarea(textarea);
+  closeSlashPicker();
+
+  if (item.action === 'note') {
+    focusNodeField(nodeId, 'note', 'end');
+    return;
+  }
+  if (item.action === 'done') {
+    store.toggleComplete(nodeId);
+    focusNodeField(nodeId, 'text', nextCaret);
+    return;
+  }
+  if (item.action === 'star') {
+    store.toggleStar(nodeId);
+    focusNodeField(nodeId, 'text', nextCaret);
+    return;
+  }
+  textarea.focus();
+  if (item.openWiki) {
+    updateWikiPicker(textarea, nodeId, field);
+  }
+}
+
+function closeSlashPicker() {
+  slashPickerState = null;
+  if (el.slashPicker) el.slashPicker.hidden = true;
+}
+
+function handleSlashPickerKeydown(e) {
+  if (!slashPickerState || el.slashPicker.hidden) return false;
+  const count = slashPickerState.items.length;
+  if (!count) return false;
+
+  if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    slashPickerState.index = (slashPickerState.index + 1) % count;
+    highlightSlashPicker();
+    return true;
+  }
+  if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    slashPickerState.index = (slashPickerState.index - 1 + count) % count;
+    highlightSlashPicker();
+    return true;
+  }
+  if (e.key === 'Enter' || e.key === 'Tab') {
+    e.preventDefault();
+    acceptSlashCommand(slashPickerState.items[slashPickerState.index]);
+    return true;
+  }
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    closeSlashPicker();
+    return true;
+  }
+  return false;
+}
+
+// ==========================================================================
+// Smart Wrap Selection (`*`, `` ` ``, `~`, `[`, `(`, `"`)
+// ==========================================================================
+
+const WRAP_PAIRS = {
+  '[': ['[[', ']]'],
+  '*': ['*', '*'],
+  '`': ['`', '`'],
+  '~': ['~~', '~~'],
+  '(': ['(', ')'],
+  '"': ['"', '"'],
+};
+
+function handleSmartWrap(e, nodeId, input, field) {
+  if (e.metaKey || e.ctrlKey || e.altKey) return false;
+  const pair = WRAP_PAIRS[e.key];
+  if (!pair) return false;
+  const start = input.selectionStart ?? 0;
+  const end = input.selectionEnd ?? 0;
+  if (start === end) return false; // Only wrap when text is selected
+
+  e.preventDefault();
+  const [open, close] = pair;
+  const selected = input.value.slice(start, end);
+  const nextVal = `${input.value.slice(0, start)}${open}${selected}${close}${input.value.slice(end)}`;
+  input.value = nextVal;
+  // Keep inner text selected so pressing `*` twice yields `**text**`!
+  input.setSelectionRange(start + open.length, end + open.length);
+  if (field === 'note') {
+    store.updateNote(nodeId, nextVal);
+  } else {
+    store.updateText(nodeId, nextVal);
+  }
+  autoResizeTextarea(input);
+  return true;
+}
+
 function renderBreadcrumbs() {
   const crumbs = store.getBreadcrumbs();
   el.breadcrumbs.textContent = '';
@@ -891,6 +1198,30 @@ function renderSidebar() {
   el.toggleCompletedLabel.textContent = hideCompleted ? 'Show completed' : 'Hide completed';
 
   el.sidebarStats.textContent = `${stats.total} bullet${stats.total === 1 ? '' : 's'} · ${stats.completed} done`;
+
+  // Upcoming due dates list
+  const upcoming = store.getUpcomingDates();
+  el.upcomingSection.hidden = upcoming.length === 0;
+  el.upcomingList.textContent = '';
+  for (const item of upcoming.slice(0, 8)) {
+    const li = document.createElement('li');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `nav-item${zoomId === item.node.id ? ' active' : ''}`;
+    const text = document.createElement('span');
+    text.className = 'nav-item-text';
+    text.textContent = plainPreview(item.node.text.replace(item.token, '')).trim() || plainPreview(item.node.text) || 'Untitled';
+    const badge = document.createElement('span');
+    badge.className = `upcoming-date-pill is-${item.status}`;
+    badge.textContent = item.label;
+    btn.append(text, badge);
+    btn.addEventListener('click', () => {
+      if (isMobileViewport()) toggleSidebar(false);
+      store.setZoom(item.node.id);
+    });
+    li.appendChild(btn);
+    el.upcomingList.appendChild(li);
+  }
 
   // Starred list
   const starred = store.getStarredNodes();
@@ -1138,6 +1469,7 @@ function buildNodeElement(nodeId, hideCompleted, search) {
 
   textInput.addEventListener('blur', () => {
     closeWikiPicker();
+    closeSlashPicker();
     row.classList.remove('is-editing');
     const latest = store.getNode(nodeId);
     if (latest) {
@@ -1162,16 +1494,19 @@ function buildNodeElement(nodeId, hideCompleted, search) {
     store.updateText(nodeId, textInput.value);
     autoResizeTextarea(textInput);
     updateWikiPicker(textInput, nodeId, 'text');
+    updateSlashPicker(textInput, nodeId, 'text');
   });
 
   textInput.addEventListener('keyup', (e) => {
     if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) {
       updateWikiPicker(textInput, nodeId, 'text');
+      updateSlashPicker(textInput, nodeId, 'text');
     }
   });
 
   textInput.addEventListener('click', () => {
     updateWikiPicker(textInput, nodeId, 'text');
+    updateSlashPicker(textInput, nodeId, 'text');
   });
 
   textInput.addEventListener('keydown', (e) => handleTextKeydown(e, nodeId, textInput));
@@ -1218,6 +1553,7 @@ function buildNodeElement(nodeId, hideCompleted, search) {
 
   noteInput.addEventListener('blur', () => {
     closeWikiPicker();
+    closeSlashPicker();
     noteWrap.classList.remove('is-editing-note');
     const latest = store.getNode(nodeId);
     if (!latest || !latest.note.trim()) {
@@ -1233,10 +1569,13 @@ function buildNodeElement(nodeId, hideCompleted, search) {
     store.updateNote(nodeId, noteInput.value);
     autoResizeTextarea(noteInput);
     updateWikiPicker(noteInput, nodeId, 'note');
+    updateSlashPicker(noteInput, nodeId, 'note');
   });
 
   noteInput.addEventListener('keydown', (e) => {
     if (handleWikiPickerKeydown(e)) return;
+    if (handleSlashPickerKeydown(e)) return;
+    if (handleSmartWrap(e, nodeId, noteInput, 'note')) return;
     if (e.key === 'Escape' || (e.key === 'Enter' && (e.metaKey || e.ctrlKey))) {
       e.preventDefault();
       focusNodeField(nodeId, 'text', 'end');
@@ -1297,7 +1636,26 @@ function buildNodeElement(nodeId, hideCompleted, search) {
 
   actions.append(starBtn, completeBtn, moreBtn);
 
-  row.append(controls, content, actions);
+  // Subtle count/progress pill for collapsed parent bullets
+  if (hasChildren && isCollapsed) {
+    const subStats = store.getSubtreeStats(nodeId);
+    const pill = document.createElement('button');
+    pill.type = 'button';
+    pill.tabIndex = -1;
+    const allDone = subStats.completed > 0 && subStats.completed === subStats.total;
+    pill.className = `child-count-pill${allDone ? ' is-all-done' : ''}`;
+    pill.textContent = subStats.completed > 0 ? `${subStats.completed}/${subStats.total}` : String(subStats.total);
+    pill.title = subStats.completed > 0
+      ? `${subStats.completed} of ${subStats.total} items done — click to expand`
+      : `${subStats.total} nested item${subStats.total === 1 ? '' : 's'} — click to expand`;
+    pill.addEventListener('click', (e) => {
+      e.stopPropagation();
+      store.toggleCollapse(nodeId, false);
+    });
+    row.append(controls, content, pill, actions);
+  } else {
+    row.append(controls, content, actions);
+  }
   li.appendChild(row);
 
   // --- Children Sublist ---
@@ -1370,6 +1728,8 @@ function getRenderedNodeOrder() {
 
 function handleTextKeydown(e, nodeId, input) {
   if (handleWikiPickerKeydown(e)) return;
+  if (handleSlashPickerKeydown(e)) return;
+  if (handleSmartWrap(e, nodeId, input, 'text')) return;
   const mod = e.metaKey || e.ctrlKey;
 
   // Enter: split bullet (Shift+Enter -> add/edit note, Cmd/Ctrl+Enter -> complete)
@@ -1575,6 +1935,16 @@ el.nodeMenu.addEventListener('click', async (e) => {
       }
       break;
     }
+    case 'copy-link': {
+      const url = `${window.location.origin}${window.location.pathname}#node=${encodeURIComponent(id)}`;
+      try {
+        await navigator.clipboard.writeText(url);
+        showToast('Copied link to bullet');
+      } catch {
+        window.prompt('Copy link to bullet:', url);
+      }
+      break;
+    }
     case 'delete':
       store.deleteSubtree(id);
       showToast('Deleted item (⌘Z to undo)');
@@ -1616,6 +1986,18 @@ function getPaletteCommands() {
       title: 'Go to Home',
       sub: 'Zoom back to root',
       run: () => store.setZoom(store.state.rootId),
+    },
+    {
+      group: 'Actions',
+      title: "Open Today's Daily Note",
+      sub: 'Jump to Journal › today (⌘D)',
+      run: () => openTodayJournal(),
+    },
+    {
+      group: 'Actions',
+      title: isZenMode ? 'Exit Focus / Zen Mode' : 'Enter Focus / Zen Mode',
+      sub: 'Distraction-free writing (⇧⌘F)',
+      run: () => toggleZenMode(),
     },
     {
       group: 'Actions',
@@ -2213,6 +2595,10 @@ el.navHomeBtn.addEventListener('click', () => {
   store.setZoom(store.state.rootId);
 });
 
+el.navTodayBtn.addEventListener('click', openTodayJournal);
+el.zenToggleBtn.addEventListener('click', () => toggleZenMode());
+el.zenExitBtn.addEventListener('click', () => toggleZenMode(false));
+
 el.sidebarPaletteBtn.addEventListener('click', openPalette);
 el.toggleCompletedBtn.addEventListener('click', () => {
   store.updateSettings({ hideCompleted: !store.state.settings.hideCompleted });
@@ -2263,9 +2649,21 @@ document.addEventListener('keydown', (e) => {
     return;
   }
 
+  if (mod && e.key.toLowerCase() === 'f' && e.shiftKey) {
+    e.preventDefault();
+    toggleZenMode();
+    return;
+  }
+
   if (mod && e.key.toLowerCase() === 'f') {
     e.preventDefault();
     setSearchQuery(searchQuery, { focusInput: true });
+    return;
+  }
+
+  if (mod && e.key.toLowerCase() === 'd' && !e.shiftKey) {
+    e.preventDefault();
+    openTodayJournal();
     return;
   }
 
@@ -2314,6 +2712,10 @@ document.addEventListener('keydown', (e) => {
       closeNodeMenu();
       return;
     }
+    if (isZenMode && !inInput) {
+      toggleZenMode(false);
+      return;
+    }
     if (searchQuery && document.activeElement === el.searchInput) {
       setSearchQuery('');
       el.searchInput.blur();
@@ -2332,11 +2734,29 @@ window.addEventListener('resize', () => {
   }
 });
 
-// Close context menu and wiki picker when scrolling canvas
+// Close context menu and inline pickers when scrolling canvas
 el.scrollContainer.addEventListener('scroll', () => {
   if (!el.nodeMenu.hidden) closeNodeMenu();
   if (wikiPickerState) closeWikiPicker();
+  if (slashPickerState) closeSlashPicker();
 }, { passive: true });
+
+// Browser Back / Forward navigation for zoomed nodes
+window.addEventListener('popstate', () => {
+  const hash = window.location.hash || '';
+  suppressHistoryPush = true;
+  if (hash.startsWith('#node=')) {
+    const id = decodeURIComponent(hash.slice('#node='.length));
+    if (store.getNode(id)) {
+      store.setZoom(id);
+    } else {
+      store.setZoom(store.state.rootId);
+    }
+  } else if (!hash.startsWith('#sync=')) {
+    store.setZoom(store.state.rootId);
+  }
+  suppressHistoryPush = false;
+});
 
 // Auto-sync when tab becomes visible or device comes back online
 document.addEventListener('visibilitychange', () => {
@@ -2378,7 +2798,26 @@ if (pairing) {
   }
 }
 
+// Handle bookmarkable `#node=<id>` deep link on initial load
+const initialHash = window.location.hash || '';
+if (initialHash.startsWith('#node=')) {
+  const targetId = decodeURIComponent(initialHash.slice('#node='.length));
+  if (store.getNode(targetId)) {
+    suppressHistoryPush = true;
+    store.setZoom(targetId);
+    suppressHistoryPush = false;
+  }
+}
+
 renderAll();
+
+// Register lightweight offline Service Worker (https / localhost only)
+if (
+  'serviceWorker' in navigator &&
+  (window.location.protocol === 'https:' || window.location.hostname === 'localhost')
+) {
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
+}
 
 // Auto-pull latest notes on open if sync is configured
 if (getSavedToken() && store.state.settings.gistId && store.state.settings.gistAutoSync !== false) {
