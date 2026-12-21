@@ -2,7 +2,7 @@
 // Caches the static app shell for instant offline loading.
 // Never caches GitHub API sync requests.
 
-const CACHE_NAME = 'flowtree-v3';
+const CACHE_NAME = 'flowtree-v4';
 const APP_SHELL = [
   './',
   './index.html',
@@ -14,6 +14,7 @@ const APP_SHELL = [
   './js/parser.js',
   './js/io.js',
   './js/sync.js',
+  './js/graph.js',
 ];
 
 self.addEventListener('install', (event) => {

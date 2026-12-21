@@ -58,6 +58,11 @@
             <span>Today</span>
             <kbd class="nav-kbd">⌘D</kbd>
           </button>
+          <button id="nav-graph-btn" class="nav-item" type="button" title="Open Concept Graph (⌘G)">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="18" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M8.5 16.5 15.5 8.5"/><path d="M9 18h6"/></svg>
+            <span>Graph</span>
+            <kbd class="nav-kbd">⌘G</kbd>
+          </button>
         </div>
 
         <div class="nav-section" id="upcoming-section" hidden>
@@ -236,6 +241,84 @@
   <!-- Zen / Focus Mode Exit Button -->
   <button id="zen-exit-btn" class="zen-exit-btn" type="button" title="Exit focus mode (⇧⌘F or Esc)">Exit focus mode</button>
 
+  <!-- Floating Quick Capture Button -->
+  <button id="quick-capture-fab" class="quick-capture-fab" type="button" title="Quick capture (⇧⌘Space)" aria-label="Quick capture thought">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+  </button>
+
+  <!-- Quick Capture Dialog -->
+  <dialog id="capture-dialog" class="dialog capture-dialog" aria-labelledby="capture-title">
+    <div class="modal-header">
+      <h2 id="capture-title">Quick Capture</h2>
+      <button class="icon-btn" type="button" data-close-dialog="capture-dialog" aria-label="Close">×</button>
+    </div>
+    <form id="capture-form" class="capture-body">
+      <input id="capture-text-input" class="capture-text-input" type="text" placeholder="Capture a thought, task, or [[concept]]…" autocomplete="off" required />
+      <textarea id="capture-note-input" class="capture-note-input" rows="2" placeholder="Optional note…"></textarea>
+      <div class="capture-footer">
+        <div class="capture-targets" role="radiogroup" aria-label="Save destination">
+          <label class="capture-pill">
+            <input type="radio" name="capture-target" value="today" checked />
+            <span>Today</span>
+          </label>
+          <label class="capture-pill">
+            <input type="radio" name="capture-target" value="inbox" />
+            <span>Inbox</span>
+          </label>
+          <label class="capture-pill">
+            <input type="radio" name="capture-target" value="current" />
+            <span>Current page</span>
+          </label>
+        </div>
+        <button class="btn btn-primary" type="submit">Capture <kbd class="btn-kbd">↵</kbd></button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Concept Graph Dialog -->
+  <dialog id="graph-dialog" class="dialog graph-dialog" aria-labelledby="graph-title">
+    <div class="graph-header">
+      <div class="graph-header-left">
+        <h2 id="graph-title">Concept Graph</h2>
+        <span id="graph-stats" class="graph-stats"></span>
+      </div>
+      <div class="graph-controls">
+        <input id="graph-search-input" class="graph-search-input" type="search" placeholder="Highlight node…" autocomplete="off" />
+        <label class="graph-toggle">
+          <input id="graph-tags-toggle" type="checkbox" checked />
+          <span>#tags</span>
+        </label>
+        <label class="graph-toggle">
+          <input id="graph-isolated-toggle" type="checkbox" />
+          <span>Unlinked</span>
+        </label>
+        <div class="graph-zoom-group">
+          <button id="graph-zoom-out" class="icon-btn" type="button" title="Zoom out" aria-label="Zoom out">−</button>
+          <button id="graph-zoom-reset" class="icon-btn" type="button" title="Reset view" aria-label="Reset view">⌖</button>
+          <button id="graph-zoom-in" class="icon-btn" type="button" title="Zoom in" aria-label="Zoom in">+</button>
+        </div>
+        <button class="icon-btn" type="button" data-close-dialog="graph-dialog" aria-label="Close">×</button>
+      </div>
+    </div>
+    <div class="graph-stage">
+      <canvas id="graph-canvas"></canvas>
+      <div id="graph-empty" class="graph-empty" hidden>
+        <p>No connections yet.</p>
+        <p class="muted">Type <code>[[Concept]]</code> or <code>#tag</code> in a few bullets, then open the graph again to see your notes connect!</p>
+      </div>
+    </div>
+    <div class="graph-footer">
+      <div class="graph-legend">
+        <span><i class="legend-dot is-concept"></i>Concept</span>
+        <span><i class="legend-dot is-missing"></i>Uncreated</span>
+        <span><i class="legend-dot is-journal"></i>Journal</span>
+        <span><i class="legend-dot is-note"></i>Note</span>
+        <span><i class="legend-dot is-tag"></i>#Tag</span>
+      </div>
+      <div id="graph-hover-info" class="graph-hover-info muted">Click any node to open · Drag to rearrange · Scroll to zoom</div>
+    </div>
+  </dialog>
+
   <!-- Command Palette Dialog -->
   <dialog id="palette-dialog" class="dialog palette-dialog" aria-label="Quick jump and commands">
     <div class="palette-input-row">
@@ -388,12 +471,13 @@
         <dl class="shortcut-list">
           <div><dt>Move between bullets</dt><dd><kbd>↑</kbd> / <kbd>↓</kbd></dd></div>
           <div><dt>Today's journal</dt><dd><kbd>⌘</kbd> <kbd>D</kbd></dd></div>
+          <div><dt>Concept Graph</dt><dd><kbd>⌘</kbd> <kbd>G</kbd></dd></div>
+          <div><dt>Quick Capture</dt><dd><kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>Space</kbd></dd></div>
           <div><dt>Zoom into bullet</dt><dd>Click dot or <kbd>⌘</kbd> <kbd>]</kbd></dd></div>
           <div><dt>Zoom out</dt><dd><kbd>⌘</kbd> <kbd>[</kbd></dd></div>
           <div><dt>Focus / Zen mode</dt><dd><kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>F</kbd></dd></div>
           <div><dt>Quick jump &amp; actions</dt><dd><kbd>⌘</kbd> <kbd>K</kbd></dd></div>
           <div><dt>Search</dt><dd><kbd>⌘</kbd> <kbd>F</kbd> or <kbd>/</kbd></dd></div>
-          <div><dt>Toggle sidebar</dt><dd><kbd>⌘</kbd> <kbd>\</kbd></dd></div>
         </dl>
         <h3 style="margin-top: 1.25rem;">Inline formatting &amp; links</h3>
         <p class="muted">Type <code>[[Concept]]</code> for wiki-links &amp; backlinks, <code>/</code> for quick commands (<code>/today</code>, <code>/time</code>, <code>/concept</code>), <code>@YYYY-MM-DD</code> for due dates, <code>#tag</code>, <code>@person</code>, <code>**bold**</code>, <code>*italic*</code>, <code>`code`</code>, <code>~~strike~~</code>, or select text and press <code>*</code> / <code>`</code> / <code>~</code> / <code>[</code> to wrap.</p>

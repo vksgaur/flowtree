@@ -18,6 +18,8 @@ A fast, minimalist, local-first personal outliner inspired by Workflowy. Zero bu
 - **Smart Multi-Line Paste & Named Links** — paste bulleted lists to create nested FlowTree bullets automatically, paste a URL over selected text to create `[Label](url)`, and display Drive/PDF links as tidy attachment chips
 - **Recent Pages, People / `@Mentions` Sidebar & `@` Autocomplete** — quick-jump to your last 5 visited pages and get fuzzy suggestions for `@mentions`
 - **Reading Density Toggle (`Aa`)** — cycle between `Compact`, `Default`, and `Comfortable` layouts
+- **Quick Capture (`⇧⌘Space` or floating `+`)** — capture fleeting thoughts straight to `Today`, `Inbox`, or the current page without losing your place
+- **Interactive Concept Graph (`Graph` / `⌘G`)** — live force-directed map of your `[[Concepts]]`, uncreated references, `Journal` notes, and `#tags` with hover highlights, search, pan/zoom, node dragging, and click-to-open
 - **Focus / Zen Mode (`⇧⌘F`)**, **Browser Back/Forward & Bookmarkable Links (`#node=id`)**, **Copy link to bullet**, **Offline Service Worker (`sw.js`)**, and **Clean Print / PDF Styling**
 - **Instant search & tag filtering** with match highlighting and ancestor context preserved
 - **Quick Jump / Command Palette** (`⌘/Ctrl+K`) to jump to any bullet or run workspace commands

@@ -16,6 +16,7 @@ import {
   parseImportedContent,
   triggerDownload,
 } from './io.js';
+import { ConceptGraph } from './graph.js';
 import {
   getSavedToken,
   setSavedToken,
@@ -40,6 +41,7 @@ const el = {
   sidebarPaletteBtn: document.getElementById('sidebar-palette-btn'),
   navHomeBtn: document.getElementById('nav-home-btn'),
   navTodayBtn: document.getElementById('nav-today-btn'),
+  navGraphBtn: document.getElementById('nav-graph-btn'),
   upcomingSection: document.getElementById('upcoming-section'),
   upcomingList: document.getElementById('upcoming-list'),
   recentSection: document.getElementById('recent-section'),
@@ -127,6 +129,22 @@ const el = {
   syncDisconnectBtn: document.getElementById('sync-disconnect-btn'),
 
   shortcutsDialog: document.getElementById('shortcuts-dialog'),
+  quickCaptureFab: document.getElementById('quick-capture-fab'),
+  captureDialog: document.getElementById('capture-dialog'),
+  captureForm: document.getElementById('capture-form'),
+  captureTextInput: document.getElementById('capture-text-input'),
+  captureNoteInput: document.getElementById('capture-note-input'),
+  graphDialog: document.getElementById('graph-dialog'),
+  graphCanvas: document.getElementById('graph-canvas'),
+  graphStats: document.getElementById('graph-stats'),
+  graphEmpty: document.getElementById('graph-empty'),
+  graphSearchInput: document.getElementById('graph-search-input'),
+  graphTagsToggle: document.getElementById('graph-tags-toggle'),
+  graphIsolatedToggle: document.getElementById('graph-isolated-toggle'),
+  graphZoomIn: document.getElementById('graph-zoom-in'),
+  graphZoomOut: document.getElementById('graph-zoom-out'),
+  graphZoomReset: document.getElementById('graph-zoom-reset'),
+  graphHoverInfo: document.getElementById('graph-hover-info'),
   toastContainer: document.getElementById('toast-container'),
 };
 
@@ -154,6 +172,7 @@ let slashPickerState = null; // { textarea, nodeId, field, startIdx, query, item
 let mentionPickerState = null; // { textarea, nodeId, field, startIdx, query, items, index }
 let isZenMode = false;
 let suppressHistoryPush = false;
+let graphInstance = null;
 
 const systemDarkMq = window.matchMedia('(prefers-color-scheme: dark)');
 
@@ -2308,6 +2327,18 @@ function getPaletteCommands() {
     },
     {
       group: 'Actions',
+      title: 'Quick Capture',
+      sub: 'Add thought to Today / Inbox (⇧⌘Space)',
+      run: () => openQuickCapture(),
+    },
+    {
+      group: 'Actions',
+      title: 'Open Concept Graph',
+      sub: 'Visualize [[wiki-links]] & #tags (⌘G)',
+      run: () => openConceptGraph(),
+    },
+    {
+      group: 'Actions',
       title: isZenMode ? 'Exit Focus / Zen Mode' : 'Enter Focus / Zen Mode',
       sub: 'Distraction-free writing (⇧⌘F)',
       run: () => toggleZenMode(),
@@ -2915,8 +2946,134 @@ el.navHomeBtn.addEventListener('click', () => {
 });
 
 el.navTodayBtn.addEventListener('click', openTodayJournal);
+el.navGraphBtn.addEventListener('click', () => {
+  if (isMobileViewport()) toggleSidebar(false);
+  openConceptGraph();
+});
+el.quickCaptureFab.addEventListener('click', openQuickCapture);
 el.zenToggleBtn.addEventListener('click', () => toggleZenMode());
 el.zenExitBtn.addEventListener('click', () => toggleZenMode(false));
+
+// ==========================================================================
+// Quick Capture Dialog (⇧⌘Space / Floating + Button)
+// ==========================================================================
+
+function openQuickCapture() {
+  const savedTarget = store.state.settings.captureTarget || 'today';
+  const radio = el.captureForm.querySelector(`input[name="capture-target"][value="${savedTarget}"]`);
+  if (radio) radio.checked = true;
+  el.captureTextInput.value = '';
+  el.captureNoteInput.value = '';
+  openDialog(el.captureDialog);
+  el.captureTextInput.focus();
+}
+
+el.captureNoteInput.addEventListener('keydown', (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+    e.preventDefault();
+    el.captureForm.requestSubmit();
+  }
+});
+
+el.captureForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const text = el.captureTextInput.value.trim();
+  const note = el.captureNoteInput.value.trim();
+  if (!text) return;
+
+  const target = el.captureForm.querySelector('input[name="capture-target"]:checked')?.value || 'today';
+  store.updateSettings({ captureTarget: target }, true);
+
+  let parentNode = null;
+  let label = 'Current page';
+  if (target === 'today') {
+    const res = store.openDailyNote(new Date());
+    parentNode = res?.node || null;
+    label = 'Today';
+  } else if (target === 'inbox') {
+    parentNode = store.ensureInboxFolder();
+    label = 'Inbox';
+  } else {
+    parentNode = store.getZoomNode();
+    label = plainPreview(parentNode?.text) || 'Home';
+  }
+
+  if (parentNode) {
+    store.insertChild(parentNode.id, parentNode.children.length, text, { note });
+    showToast(`Captured to ${label}`);
+  }
+  el.captureDialog.close();
+});
+
+// ==========================================================================
+// Concept Graph Dialog (⌘G / Sidebar Graph Button)
+// ==========================================================================
+
+function refreshGraphData() {
+  if (!graphInstance) return;
+  const data = store.buildGraphData({
+    includeTags: el.graphTagsToggle.checked,
+    includeIsolated: el.graphIsolatedToggle.checked,
+  });
+  el.graphStats.textContent = `${data.nodes.length} node${data.nodes.length === 1 ? '' : 's'} · ${data.edges.length} link${data.edges.length === 1 ? '' : 's'}`;
+  el.graphEmpty.hidden = data.nodes.length > 0;
+  graphInstance.setData(data, { currentZoomNodeId: store.state.zoomId });
+  graphInstance.setSearch(el.graphSearchInput.value);
+}
+
+function openConceptGraph() {
+  openDialog(el.graphDialog);
+  if (!graphInstance) {
+    graphInstance = new ConceptGraph(el.graphCanvas, {
+      onSelectNode: (node) => {
+        el.graphDialog.close();
+        if (node.kind === 'tag' && node.tag) {
+          setSearchQuery(node.tag);
+          return;
+        }
+        if (node.missing && node.conceptTitle) {
+          handleWikiLinkClick(node.conceptTitle);
+          return;
+        }
+        if (node.nodeId && store.getNode(node.nodeId)) {
+          setSearchQuery('');
+          store.setZoom(node.nodeId);
+        }
+      },
+      onHoverChange: (node) => {
+        if (!node) {
+          el.graphHoverInfo.textContent = 'Click any node to open · Drag to rearrange · Scroll to zoom';
+          return;
+        }
+        const suffix = node.missing
+          ? 'uncreated — click to create blank concept'
+          : `${node.degree} connection${node.degree === 1 ? '' : 's'}`;
+        el.graphHoverInfo.textContent = `${node.title} · ${suffix}`;
+      },
+    });
+  }
+  el.graphSearchInput.value = '';
+  requestAnimationFrame(() => refreshGraphData());
+}
+
+el.graphDialog.addEventListener('close', () => {
+  if (graphInstance) graphInstance.stop();
+});
+
+el.graphTagsToggle.addEventListener('change', refreshGraphData);
+el.graphIsolatedToggle.addEventListener('change', refreshGraphData);
+el.graphSearchInput.addEventListener('input', () => {
+  if (graphInstance) graphInstance.setSearch(el.graphSearchInput.value);
+});
+el.graphZoomIn.addEventListener('click', () => graphInstance?.zoomBy(1.25));
+el.graphZoomOut.addEventListener('click', () => graphInstance?.zoomBy(0.8));
+el.graphZoomReset.addEventListener('click', () => graphInstance?.resetView());
+
+window.addEventListener('resize', () => {
+  if (el.graphDialog.open && graphInstance) {
+    graphInstance.resize();
+  }
+});
 
 el.sidebarPaletteBtn.addEventListener('click', openPalette);
 el.toggleCompletedBtn.addEventListener('click', () => {
@@ -2984,6 +3141,18 @@ document.addEventListener('keydown', (e) => {
   if (mod && e.key.toLowerCase() === 'd' && !e.shiftKey) {
     e.preventDefault();
     openTodayJournal();
+    return;
+  }
+
+  if (mod && e.key.toLowerCase() === 'g' && !e.shiftKey) {
+    e.preventDefault();
+    openConceptGraph();
+    return;
+  }
+
+  if (mod && e.shiftKey && e.code === 'Space') {
+    e.preventDefault();
+    openQuickCapture();
     return;
   }
 

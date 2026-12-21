@@ -49,6 +49,7 @@ export function defaultSettings() {
     hideCompleted: false,
     sidebarOpen: true,
     recentNodeIds: [],
+    captureTarget: 'today', // 'today' | 'inbox' | 'current'
     gistId: '',
     gistAutoSync: true,
     lastSyncedAt: null,
@@ -1134,6 +1135,142 @@ export class OutlineStore {
       return true;
     }
     return false;
+  }
+
+  /**
+   * Returns the top-level "Inbox" container node, creating it under root if needed.
+   */
+  ensureInboxFolder() {
+    const root = this.getRoot();
+    if (!root) return null;
+    for (const cid of root.children) {
+      const child = this.getNode(cid);
+      if (child && plainPreview(child.text).toLowerCase() === 'inbox') {
+        return child;
+      }
+    }
+    return this.insertChild(root.id, 0, 'Inbox', {
+      note: 'Quick-captured thoughts waiting to be organized.',
+    });
+  }
+
+  /**
+   * Builds a clean nodes + edges graph of [[wiki-links]], Concepts, Journal links,
+   * uncreated [[concept]] refs, and optionally #tags.
+   */
+  buildGraphData({ includeTags = true, includeIsolated = false } = {}) {
+    const nodeMap = new Map(); // graphId -> { id, nodeId?, title, kind, degree, missing? }
+    const edgeSet = new Set();
+    const edges = [];
+
+    const ensureGraphNode = (gId, data) => {
+      if (!nodeMap.has(gId)) {
+        nodeMap.set(gId, { id: gId, degree: 0, ...data });
+      }
+      return nodeMap.get(gId);
+    };
+
+    const addEdge = (fromId, toId, kind) => {
+      if (fromId === toId) return;
+      const key = fromId < toId ? `${kind}:${fromId}|${toId}` : `${kind}:${toId}|${fromId}`;
+      if (edgeSet.has(key)) return;
+      edgeSet.add(key);
+      edges.push({ source: fromId, target: toId, kind });
+      const a = nodeMap.get(fromId);
+      const b = nodeMap.get(toId);
+      if (a) a.degree += 1;
+      if (b) b.degree += 1;
+    };
+
+    const conceptsFolder = Object.values(this.state.nodes).find(
+      (n) => this.getParentId(n.id) === this.state.rootId && plainPreview(n.text).toLowerCase() === 'concepts'
+    );
+    const journalFolder = Object.values(this.state.nodes).find(
+      (n) => this.getParentId(n.id) === this.state.rootId && plainPreview(n.text).toLowerCase() === 'journal'
+    );
+
+    const tagRe = /(^|[\s(])(#[a-zA-Z0-9][\w-]*)/g;
+
+    const makeRealNode = (node) => {
+      const parentId = this.getParentId(node.id);
+      let kind = 'note';
+      if (conceptsFolder && parentId === conceptsFolder.id) kind = 'concept';
+      else if (journalFolder && parentId === journalFolder.id) kind = 'journal';
+      return ensureGraphNode(node.id, {
+        nodeId: node.id,
+        title: plainPreview(node.text) || 'Untitled',
+        kind,
+        missing: false,
+      });
+    };
+
+    // 1. Add all wiki-link edges (and uncreated concept nodes)
+    for (const node of Object.values(this.state.nodes)) {
+      if (node.id === this.state.rootId) continue;
+      const refs = [...extractWikiLinks(node.text), ...extractWikiLinks(node.note)];
+      for (const refTitle of refs) {
+        const src = makeRealNode(node);
+        const existing = this.findNodeByTitle(refTitle);
+        if (existing) {
+          const tgt = makeRealNode(existing);
+          addEdge(src.id, tgt.id, 'wiki');
+        } else {
+          const gId = `missing:${refTitle.toLowerCase()}`;
+          const tgt = ensureGraphNode(gId, {
+            nodeId: null,
+            conceptTitle: refTitle,
+            title: refTitle,
+            kind: 'missing',
+            missing: true,
+          });
+          addEdge(src.id, tgt.id, 'wiki');
+        }
+      }
+    }
+
+    // 2. Optionally add #tag hub nodes & edges
+    if (includeTags) {
+      for (const node of Object.values(this.state.nodes)) {
+        if (node.id === this.state.rootId) continue;
+        const combined = `${node.text}\n${node.note}`;
+        const seenInNode = new Set();
+        let m;
+        tagRe.lastIndex = 0;
+        while ((m = tagRe.exec(combined)) !== null) {
+          const tag = m[2].toLowerCase();
+          if (seenInNode.has(tag)) continue;
+          seenInNode.add(tag);
+          const src = makeRealNode(node);
+          const tgt = ensureGraphNode(`tag:${tag}`, {
+            nodeId: null,
+            tag,
+            title: tag,
+            kind: 'tag',
+            missing: false,
+          });
+          addEdge(src.id, tgt.id, 'tag');
+        }
+      }
+    }
+
+    // 3. Optionally include isolated concept/starred/top-level notes
+    if (includeIsolated) {
+      for (const node of Object.values(this.state.nodes)) {
+        if (node.id === this.state.rootId) continue;
+        if (conceptsFolder && node.id === conceptsFolder.id) continue;
+        if (journalFolder && node.id === journalFolder.id) continue;
+        const isConceptChild = conceptsFolder && this.getParentId(node.id) === conceptsFolder.id;
+        const isTopLevel = this.getParentId(node.id) === this.state.rootId;
+        if (isConceptChild || isTopLevel || node.starred) {
+          makeRealNode(node);
+        }
+      }
+    }
+
+    return {
+      nodes: Array.from(nodeMap.values()),
+      edges,
+    };
   }
 
   /**
