@@ -27,6 +27,7 @@ A fast, minimalist, local-first personal outliner inspired by Workflowy. Zero bu
 - **Starred pins & live `#tags` sidebar**
 - **System / Light / Dark themes**
 - **Import & Export** — JSON (full backup), **OPML** (compatible with Workflowy, Dynalist, Logseq), Markdown, and **PDF** (in either Outline or Table layout, current view or full outline)
+- **Private Page / Subtree Sharing** — generate a read-only `#share=...` link or self-contained standalone HTML file containing **only** the selected page and its nested bullets (zero access to any other pages, settings, or sync data; recipients get Outline/Table views, search, PDF export, and optional copy-to-FlowTree)
 - **Optional GitHub Gist Sync** — sync across devices via a private GitHub Gist using your own Personal Access Token (`gist` scope), stored strictly in your browser's `localStorage`
 - **Mobile-friendly PWA** with a sticky touch toolbar for indent, outdent, move, note, complete, zoom, and delete
 

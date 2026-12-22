@@ -29,6 +29,13 @@ import {
   buildPairingLink,
   parsePairingHash,
 } from './sync.js';
+import {
+  buildShareUrl,
+  decodeShareHash,
+  snapshotToStandaloneState,
+  snapshotToForest,
+  buildStandaloneShareHtml,
+} from './share.js';
 
 // ==========================================================================
 // DOM References
@@ -159,6 +166,26 @@ const el = {
   graphZoomOut: document.getElementById('graph-zoom-out'),
   graphZoomReset: document.getElementById('graph-zoom-reset'),
   graphHoverInfo: document.getElementById('graph-hover-info'),
+  shareDialog: document.getElementById('share-dialog'),
+  shareTargetName: document.getElementById('share-target-name'),
+  shareTargetMeta: document.getElementById('share-target-meta'),
+  shareLayoutSelect: document.getElementById('share-layout-select'),
+  shareCompletedCheck: document.getElementById('share-completed-check'),
+  shareExpandCheck: document.getElementById('share-expand-check'),
+  shareUrlInput: document.getElementById('share-url-input'),
+  shareCopyBtn: document.getElementById('share-copy-btn'),
+  shareSizeInfo: document.getElementById('share-size-info'),
+  shareWarning: document.getElementById('share-warning'),
+  shareHtmlBtn: document.getElementById('share-html-btn'),
+  sharePreviewBtn: document.getElementById('share-preview-btn'),
+  shareView: document.getElementById('share-view'),
+  shareSearchInput: document.getElementById('share-search-input'),
+  shareViewOutlineBtn: document.getElementById('share-view-outline-btn'),
+  shareViewTableBtn: document.getElementById('share-view-table-btn'),
+  shareViewPdfBtn: document.getElementById('share-view-pdf-btn'),
+  shareViewMdBtn: document.getElementById('share-view-md-btn'),
+  shareViewSaveBtn: document.getElementById('share-view-save-btn'),
+  shareViewContent: document.getElementById('share-view-content'),
   toastContainer: document.getElementById('toast-container'),
 };
 
@@ -188,6 +215,13 @@ let isZenMode = false;
 let suppressHistoryPush = false;
 let graphInstance = null;
 let formatBarTarget = null; // { textarea, nodeId, field }
+let shareNodeId = null;
+let shareCurrentResult = null;
+let isShareMode = false;
+let activeShareSnapshot = null;
+let activeShareLayout = 'outline';
+let activeShareQuery = '';
+const activeShareCollapsed = new Set();
 
 const systemDarkMq = window.matchMedia('(prefers-color-scheme: dark)');
 
@@ -1573,6 +1607,19 @@ function renderZoomHeader() {
     titleRow.appendChild(starBtn);
   }
 
+  const shareBtn = document.createElement('button');
+  shareBtn.type = 'button';
+  shareBtn.className = 'zoom-share-btn';
+  shareBtn.title = 'Share only this page (read-only)';
+  shareBtn.setAttribute('aria-label', 'Share only this page');
+  shareBtn.appendChild(createSmallIcon('M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8M16 6l-4-4-4 4M12 2v13'));
+  const shareLabel = document.createElement('span');
+  shareLabel.className = 'zoom-share-label';
+  shareLabel.textContent = 'Share';
+  shareBtn.appendChild(shareLabel);
+  shareBtn.addEventListener('click', () => openShareDialog(zoomNode.id));
+  titleRow.appendChild(shareBtn);
+
   el.zoomHeader.appendChild(titleRow);
 
   if (!isRoot || zoomNode.note) {
@@ -2900,6 +2947,9 @@ el.nodeMenu.addEventListener('click', async (e) => {
       }
       break;
     }
+    case 'share':
+      openShareDialog(id);
+      break;
     case 'delete':
       store.deleteSubtree(id);
       showToast('Deleted item (⌘Z to undo)');
@@ -3025,6 +3075,12 @@ function getPaletteCommands() {
       title: 'Collapse all under current view',
       sub: 'Fold every nested bullet',
       run: () => store.setAllCollapsedUnder(store.state.zoomId, true),
+    },
+    {
+      group: 'Actions',
+      title: 'Share current page (read-only)…',
+      sub: 'Create a private link or HTML file containing only this page',
+      run: () => openShareDialog(store.state.zoomId),
     },
     {
       group: 'Actions',
@@ -3292,6 +3348,507 @@ el.exportPdfBtn?.addEventListener('click', () => {
     expandCollapsed: el.pdfExpandCheck ? el.pdfExpandCheck.checked : true,
     includeCompleted: el.pdfCompletedCheck ? el.pdfCompletedCheck.checked : true,
   });
+});
+
+// ==========================================================================
+// Private Page / Subtree Sharing & Isolated Read-Only Viewer
+// ==========================================================================
+
+async function refreshShareLink() {
+  if (!shareNodeId || !el.shareUrlInput) return;
+  const node = store.getNode(shareNodeId);
+  if (!node) return;
+
+  const layout = el.shareLayoutSelect?.value === 'table' ? 'table' : 'outline';
+  const includeCompleted = el.shareCompletedCheck ? el.shareCompletedCheck.checked : true;
+  const expandAll = el.shareExpandCheck ? el.shareExpandCheck.checked : true;
+
+  el.shareUrlInput.value = 'Generating private link…';
+  if (el.shareWarning) el.shareWarning.hidden = true;
+
+  const res = await buildShareUrl(store.state, shareNodeId, {
+    includeCompleted,
+    expandAll,
+    layout,
+  });
+  if (!res) return;
+  shareCurrentResult = res;
+
+  el.shareTargetName.textContent = plainPreview(node.text) || 'Untitled page';
+  el.shareTargetMeta.textContent = `${res.count} nested bullet${res.count === 1 ? '' : 's'}${res.completedCount ? ` · ${res.completedCount} done` : ''} · Read-only snapshot`;
+  el.shareUrlInput.value = res.url;
+
+  const kb = (res.bytes / 1024).toFixed(1);
+  const modeLabel = res.hash.startsWith('#share=z.') ? 'compressed' : 'encoded';
+  el.shareSizeInfo.textContent = `Link size: ${kb} KB (${modeLabel}, stored only in #hash — never uploaded).`;
+
+  if (res.warning && el.shareWarning) {
+    el.shareWarning.textContent = res.warning;
+    el.shareWarning.hidden = false;
+  }
+}
+
+function openShareDialog(nodeId = store.state.zoomId) {
+  if (!el.shareDialog || !store.getNode(nodeId)) return;
+  shareNodeId = nodeId;
+  shareCurrentResult = null;
+  if (el.shareLayoutSelect) {
+    el.shareLayoutSelect.value = getCurrentLayout();
+  }
+  openDialog(el.shareDialog);
+  refreshShareLink();
+}
+
+el.shareLayoutSelect?.addEventListener('change', refreshShareLink);
+el.shareCompletedCheck?.addEventListener('change', refreshShareLink);
+el.shareExpandCheck?.addEventListener('change', refreshShareLink);
+
+el.shareUrlInput?.addEventListener('focus', () => {
+  el.shareUrlInput.select();
+});
+
+el.shareCopyBtn?.addEventListener('click', async () => {
+  if (!shareCurrentResult) await refreshShareLink();
+  const url = shareCurrentResult?.url;
+  if (!url) return;
+  try {
+    await navigator.clipboard.writeText(url);
+    showToast('Copied private share link (this page only)');
+  } catch {
+    el.shareUrlInput?.select();
+    window.prompt('Copy private share link:', url);
+  }
+});
+
+el.shareHtmlBtn?.addEventListener('click', async () => {
+  if (!shareCurrentResult) await refreshShareLink();
+  const snap = shareCurrentResult?.snapshot;
+  if (!snap) return;
+  const html = buildStandaloneShareHtml(snap);
+  const slug = slugifyFilename(plainPreview(snap.root.t) || 'shared-note');
+  triggerDownload(`flowtree-${slug}-${dateStamp()}.html`, html, 'text/html;charset=utf-8');
+  showToast('Downloaded standalone read-only HTML file');
+});
+
+el.sharePreviewBtn?.addEventListener('click', async () => {
+  if (!shareCurrentResult) await refreshShareLink();
+  const url = shareCurrentResult?.url;
+  if (!url) return;
+  window.open(url, '_blank', 'noopener,noreferrer');
+});
+
+function renderShareError(message) {
+  if (!el.shareViewContent) return;
+  el.shareViewContent.textContent = '';
+  el.shareViewContent.className = 'share-view-content';
+  const card = document.createElement('div');
+  card.className = 'share-error-card';
+  const h1 = document.createElement('h1');
+  h1.textContent = 'Cannot open shared page';
+  const p = document.createElement('p');
+  p.textContent = message || 'This share link appears invalid or incomplete.';
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'btn btn-primary';
+  btn.textContent = 'Open my FlowTree';
+  btn.addEventListener('click', () => {
+    exitShareMode();
+  });
+  card.append(h1, p, btn);
+  el.shareViewContent.appendChild(card);
+}
+
+function shareMatchesQuery(item, qLower) {
+  if (!qLower) return true;
+  const hit = `${item.t || ''} ${item.n || ''}`.toLowerCase().includes(qLower);
+  if (hit) return true;
+  return Array.isArray(item.k) && item.k.some((child) => shareMatchesQuery(child, qLower));
+}
+
+function shareRichTextOpts(query) {
+  return {
+    query,
+    onTagClick: (tag) => {
+      activeShareQuery = tag;
+      if (el.shareSearchInput) el.shareSearchInput.value = tag;
+      renderShareView();
+    },
+    // Never look up or create concepts in any workspace from a shared page
+    onWikiClick: null,
+    wikiExists: () => true,
+  };
+}
+
+function renderShareView() {
+  if (!el.shareViewContent) return;
+  const snap = activeShareSnapshot;
+  if (!snap || !snap.root) return;
+
+  el.shareViewOutlineBtn?.classList.toggle('active', activeShareLayout === 'outline');
+  el.shareViewTableBtn?.classList.toggle('active', activeShareLayout === 'table');
+  el.shareViewContent.className = `share-view-content${activeShareLayout === 'table' ? ' is-table' : ''}`;
+  el.shareViewContent.textContent = '';
+
+  const q = activeShareQuery.trim();
+  const qLower = q.toLowerCase();
+
+  // Header
+  const header = document.createElement('header');
+  header.className = 'share-page-header';
+  const h1 = document.createElement('h1');
+  h1.className = 'share-page-title';
+  renderRichText(h1, snap.root.t || 'Shared Note', shareRichTextOpts(q));
+  header.appendChild(h1);
+
+  if (snap.root.n) {
+    const noteEl = document.createElement('div');
+    noteEl.className = 'share-page-note';
+    renderRichText(noteEl, snap.root.n, shareRichTextOpts(q));
+    header.appendChild(noteEl);
+  }
+
+  // Collect visible items
+  const rows = [];
+  let doneCount = 0;
+  const collect = (kids, depth, path) => {
+    if (!Array.isArray(kids)) return;
+    kids.forEach((item, idx) => {
+      if (!item || !shareMatchesQuery(item, qLower)) return;
+      const key = `${path}.${idx}`;
+      if (item.c) doneCount += 1;
+      const hasChildren = Array.isArray(item.k) && item.k.length > 0;
+      const isCollapsed = !qLower && activeShareCollapsed.has(key);
+      rows.push({ item, depth, key, hasChildren, isCollapsed });
+      if (hasChildren && !isCollapsed) {
+        collect(item.k, depth + 1, key);
+      }
+    });
+  };
+  collect(snap.root.k || [], 0, 'r');
+
+  const meta = document.createElement('div');
+  meta.className = 'share-page-meta';
+  const dateStr = snap.at
+    ? new Date(snap.at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
+    : '';
+  meta.textContent = `Shared read-only snapshot${dateStr ? ` · ${dateStr}` : ''} · ${rows.length} item${rows.length === 1 ? '' : 's'}${doneCount ? ` · ${doneCount} done` : ''}`;
+  header.appendChild(meta);
+  el.shareViewContent.appendChild(header);
+
+  if (rows.length === 0) {
+    const empty = document.createElement('p');
+    empty.className = 'muted';
+    empty.textContent = q ? `No items match “${q}” in this shared page.` : 'This shared page has no nested items.';
+    el.shareViewContent.appendChild(empty);
+    return;
+  }
+
+  if (activeShareLayout === 'table') {
+    const container = document.createElement('div');
+    container.className = 'table-container';
+    const scroll = document.createElement('div');
+    scroll.className = 'table-scroll';
+    const table = document.createElement('table');
+    table.className = 'outline-table';
+    table.setAttribute('aria-label', 'Shared outline table');
+
+    const thead = document.createElement('thead');
+    const hr = document.createElement('tr');
+    for (const label of ['Item', 'Note', 'Tags', 'Due', 'Status']) {
+      const th = document.createElement('th');
+      th.scope = 'col';
+      th.textContent = label;
+      hr.appendChild(th);
+    }
+    thead.appendChild(hr);
+    table.appendChild(thead);
+
+    const tbody = document.createElement('tbody');
+    for (const { item, depth, key, hasChildren, isCollapsed } of rows) {
+      const tr = document.createElement('tr');
+      tr.className = `table-row is-depth-${Math.min(depth, 6)}`;
+      if (item.c) tr.classList.add('is-completed');
+      if (item.h) tr.classList.add(`is-hl-${item.h}`);
+
+      const tdItem = document.createElement('td');
+      const wrap = document.createElement('div');
+      wrap.className = 'table-item-wrap';
+      if (depth > 0) wrap.style.paddingLeft = `${Math.min(depth, 6) * 18}px`;
+
+      const dot = hasChildren ? document.createElement('button') : document.createElement('span');
+      dot.className = `share-dot${item.s ? ' is-starred' : ''}`;
+      if (hasChildren) {
+        dot.type = 'button';
+        dot.textContent = isCollapsed ? '▸' : '▾';
+        dot.setAttribute('aria-label', isCollapsed ? 'Expand' : 'Collapse');
+        dot.addEventListener('click', () => {
+          if (activeShareCollapsed.has(key)) activeShareCollapsed.delete(key);
+          else activeShareCollapsed.add(key);
+          renderShareView();
+        });
+      } else {
+        dot.textContent = item.s ? '★' : '•';
+      }
+
+      const txt = document.createElement('div');
+      txt.className = 'table-item-view';
+      txt.style.cursor = 'default';
+      renderRichText(txt, item.t || 'Untitled', shareRichTextOpts(q));
+      wrap.append(dot, txt);
+      tdItem.appendChild(wrap);
+
+      const tdNote = document.createElement('td');
+      if (item.n) {
+        const nt = document.createElement('div');
+        nt.className = 'table-note-view';
+        nt.style.cursor = 'default';
+        renderRichText(nt, item.n, shareRichTextOpts(q));
+        tdNote.appendChild(nt);
+      } else {
+        const dash = document.createElement('span');
+        dash.className = 'table-empty-dash';
+        dash.textContent = '—';
+        tdNote.appendChild(dash);
+      }
+
+      const fakeNode = { text: item.t || '', note: item.n || '' };
+      const tdTags = document.createElement('td');
+      const tdDue = document.createElement('td');
+      const tags = extractTagsFromNode(fakeNode);
+      if (tags.length) {
+        const pwrap = document.createElement('div');
+        pwrap.className = 'table-pills-wrap';
+        for (const tag of tags) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'table-tag-pill';
+          btn.textContent = tag;
+          btn.addEventListener('click', () => {
+            activeShareQuery = tag;
+            if (el.shareSearchInput) el.shareSearchInput.value = tag;
+            renderShareView();
+          });
+          pwrap.appendChild(btn);
+        }
+        tdTags.appendChild(pwrap);
+      } else {
+        const dash = document.createElement('span');
+        dash.className = 'table-empty-dash';
+        dash.textContent = '—';
+        tdTags.appendChild(dash);
+      }
+
+      const dues = extractDueBadgesFromNode(fakeNode);
+      if (dues.length) {
+        const dwrap = document.createElement('div');
+        dwrap.className = 'table-pills-wrap';
+        for (const d of dues) {
+          const sp = document.createElement('span');
+          sp.className = `inline-date is-${d.status}`;
+          sp.textContent = d.label;
+          sp.title = `Due ${d.iso}`;
+          dwrap.appendChild(sp);
+        }
+        tdDue.appendChild(dwrap);
+      } else {
+        const dash = document.createElement('span');
+        dash.className = 'table-empty-dash';
+        dash.textContent = '—';
+        tdDue.appendChild(dash);
+      }
+
+      const tdStatus = document.createElement('td');
+      const pill = document.createElement('span');
+      pill.className = `share-status-pill ${item.c ? 'is-done' : 'is-open'}`;
+      pill.textContent = item.c ? '✓ Done' : 'Open';
+      tdStatus.appendChild(pill);
+
+      tr.append(tdItem, tdNote, tdTags, tdDue, tdStatus);
+      tbody.appendChild(tr);
+    }
+
+    table.appendChild(tbody);
+    scroll.appendChild(table);
+    container.appendChild(scroll);
+    el.shareViewContent.appendChild(container);
+    return;
+  }
+
+  // Outline view
+  const buildList = (kids, path) => {
+    const ul = document.createElement('ul');
+    ul.className = 'share-outline-list';
+    (kids || []).forEach((item, idx) => {
+      if (!item || !shareMatchesQuery(item, qLower)) return;
+      const key = `${path}.${idx}`;
+      const hasChildren = Array.isArray(item.k) && item.k.length > 0;
+      const isCollapsed = !qLower && activeShareCollapsed.has(key);
+
+      const li = document.createElement('li');
+      const row = document.createElement('div');
+      row.className = 'share-outline-row';
+      if (item.c) row.classList.add('is-completed');
+      if (item.h) row.classList.add(`is-hl-${item.h}`);
+
+      const dot = hasChildren ? document.createElement('button') : document.createElement('span');
+      dot.className = `share-dot${item.s ? ' is-starred' : ''}`;
+      if (hasChildren) {
+        dot.type = 'button';
+        dot.textContent = isCollapsed ? '▸' : '▾';
+        dot.setAttribute('aria-label', isCollapsed ? 'Expand' : 'Collapse');
+        dot.addEventListener('click', () => {
+          if (activeShareCollapsed.has(key)) activeShareCollapsed.delete(key);
+          else activeShareCollapsed.add(key);
+          renderShareView();
+        });
+      } else {
+        dot.textContent = item.c ? '✓' : item.s ? '★' : '•';
+      }
+
+      const body = document.createElement('div');
+      body.className = 'share-item-body';
+      const txt = document.createElement('div');
+      txt.className = 'share-item-text';
+      renderRichText(txt, item.t || 'Untitled', shareRichTextOpts(q));
+      body.appendChild(txt);
+
+      if (item.n) {
+        const nt = document.createElement('div');
+        nt.className = 'share-item-note';
+        renderRichText(nt, item.n, shareRichTextOpts(q));
+        body.appendChild(nt);
+      }
+
+      row.append(dot, body);
+      li.appendChild(row);
+      if (hasChildren && !isCollapsed) {
+        li.appendChild(buildList(item.k, key));
+      }
+      ul.appendChild(li);
+    });
+    return ul;
+  };
+
+  el.shareViewContent.appendChild(buildList(snap.root.k || [], 'r'));
+}
+
+async function enterShareMode(hash) {
+  isShareMode = true;
+  for (const dlg of document.querySelectorAll('dialog[open]')) {
+    dlg.close();
+  }
+  closeNodeMenu();
+  document.body.classList.add('is-share-mode');
+  if (el.shareView) el.shareView.hidden = false;
+  applyTheme();
+
+  const decoded = await decodeShareHash(hash);
+  if (!decoded || decoded.error) {
+    renderShareError(decoded?.error || 'This share link could not be loaded.');
+    return;
+  }
+
+  activeShareSnapshot = decoded.snapshot;
+  activeShareLayout = decoded.snapshot.l === 'table' ? 'table' : 'outline';
+  activeShareQuery = '';
+  activeShareCollapsed.clear();
+  if (el.shareSearchInput) el.shareSearchInput.value = '';
+
+  const seedCollapsed = (kids, path) => {
+    (kids || []).forEach((item, idx) => {
+      const key = `${path}.${idx}`;
+      if (item?.x) activeShareCollapsed.add(key);
+      if (Array.isArray(item?.k)) seedCollapsed(item.k, key);
+    });
+  };
+  seedCollapsed(activeShareSnapshot.root.k || [], 'r');
+
+  const title = plainPreview(activeShareSnapshot.root.t) || 'Shared Note';
+  document.title = `${title} — Shared from FlowTree`;
+  renderShareView();
+}
+
+function exitShareMode() {
+  isShareMode = false;
+  activeShareSnapshot = null;
+  document.body.classList.remove('is-share-mode');
+  if (el.shareView) el.shareView.hidden = true;
+  document.title = 'FlowTree — Personal Outliner';
+  try {
+    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+  } catch {
+    // ignore
+  }
+  renderAll();
+}
+
+el.shareSearchInput?.addEventListener('input', () => {
+  activeShareQuery = el.shareSearchInput.value;
+  renderShareView();
+});
+
+el.shareViewOutlineBtn?.addEventListener('click', () => {
+  activeShareLayout = 'outline';
+  renderShareView();
+});
+
+el.shareViewTableBtn?.addEventListener('click', () => {
+  activeShareLayout = 'table';
+  renderShareView();
+});
+
+el.shareViewPdfBtn?.addEventListener('click', () => {
+  if (!activeShareSnapshot || !el.printRoot) return;
+  const standalone = snapshotToStandaloneState(activeShareSnapshot);
+  cleanupPdfExport();
+  const info = buildPrintDocument(el.printRoot, standalone, {
+    startNodeId: standalone.rootId,
+    breadcrumbs: [],
+    layout: activeShareLayout,
+    expandCollapsed: true,
+    includeCompleted: true,
+  });
+  originalDocTitle = document.title;
+  document.title = `flowtree-${slugifyFilename(info.title)}-${dateStamp()}`;
+  document.body.classList.add('is-pdf-exporting');
+  const onAfterPrint = () => {
+    window.removeEventListener('afterprint', onAfterPrint);
+    cleanupPdfExport();
+  };
+  window.addEventListener('afterprint', onAfterPrint);
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      window.print();
+      pdfCleanupTimer = setTimeout(() => {
+        window.removeEventListener('afterprint', onAfterPrint);
+        cleanupPdfExport();
+      }, 60000);
+    });
+  });
+});
+
+el.shareViewMdBtn?.addEventListener('click', () => {
+  if (!activeShareSnapshot) return;
+  const standalone = snapshotToStandaloneState(activeShareSnapshot);
+  const title = plainPreview(activeShareSnapshot.root.t) || 'Shared Note';
+  const body = exportMarkdown(standalone, standalone.rootId);
+  const md = `# ${title}\n${activeShareSnapshot.root.n ? `\n> ${activeShareSnapshot.root.n.replace(/\n/g, '\n> ')}\n` : ''}\n${body}`;
+  triggerDownload(`flowtree-${slugifyFilename(title)}-${dateStamp()}.md`, md, 'text/markdown');
+  showToast('Downloaded shared page as Markdown');
+});
+
+el.shareViewSaveBtn?.addEventListener('click', () => {
+  if (!activeShareSnapshot) return;
+  const title = plainPreview(activeShareSnapshot.root.t) || 'Shared Note';
+  if (!window.confirm(`Save a copy of “${title}” into your own FlowTree Home?`)) return;
+  const forest = snapshotToForest(activeShareSnapshot);
+  const root = store.getRoot();
+  const beforeLen = root ? root.children.length : 0;
+  store.appendForest(store.state.rootId, forest);
+  const addedId = root && root.children.length > beforeLen ? root.children[beforeLen] : store.state.rootId;
+  exitShareMode();
+  store.setZoom(addedId);
+  showToast(`Saved “${title}” to your FlowTree`);
 });
 
 el.importFileInput.addEventListener('change', async () => {
@@ -3862,6 +4419,7 @@ document.addEventListener('click', (e) => {
 });
 
 document.addEventListener('keydown', (e) => {
+  if (isShareMode) return;
   const mod = e.metaKey || e.ctrlKey;
   const tag = document.activeElement?.tagName;
   const inInput = tag === 'INPUT' || tag === 'TEXTAREA';
@@ -3978,9 +4536,16 @@ el.scrollContainer.addEventListener('scroll', () => {
   if (formatBarTarget) hideFormatBar();
 }, { passive: true });
 
-// Browser Back / Forward navigation for zoomed nodes
+// Browser Back / Forward navigation for zoomed nodes and shared links
 window.addEventListener('popstate', () => {
   const hash = window.location.hash || '';
+  if (hash.startsWith('#share=')) {
+    enterShareMode(hash);
+    return;
+  }
+  if (isShareMode) {
+    exitShareMode();
+  }
   suppressHistoryPush = true;
   if (hash.startsWith('#node=')) {
     const id = decodeURIComponent(hash.slice('#node='.length));
@@ -3997,7 +4562,7 @@ window.addEventListener('popstate', () => {
 
 // Auto-sync when tab becomes visible or device comes back online
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState !== 'visible') return;
+  if (isShareMode || document.visibilityState !== 'visible') return;
   const { gistId, gistAutoSync } = store.state.settings;
   if (!getSavedToken() || !gistId || !gistAutoSync) return;
   if (Date.now() - lastAutoSyncAttemptAt > 15000) {
@@ -4006,6 +4571,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 window.addEventListener('online', () => {
+  if (isShareMode) return;
   updateSyncUI();
   const { gistId, gistAutoSync } = store.state.settings;
   if (getSavedToken() && gistId && gistAutoSync) {
@@ -4021,32 +4587,43 @@ window.addEventListener('offline', () => {
 // Boot
 // ==========================================================================
 
-applySidebarVisibility();
-
-// Handle one-click device pairing link (`#sync=...`)
-const pairing = parsePairingHash();
-if (pairing) {
-  if (pairing.error) {
-    showToast(pairing.error, 'error');
-  } else {
-    setSavedToken(pairing.token);
-    store.updateSettings({ gistId: pairing.gistId, gistAutoSync: true }, true);
-    showToast('Device linked! Pulling your notes…');
-  }
-}
-
-// Handle bookmarkable `#node=<id>` deep link on initial load
 const initialHash = window.location.hash || '';
-if (initialHash.startsWith('#node=')) {
-  const targetId = decodeURIComponent(initialHash.slice('#node='.length));
-  if (store.getNode(targetId)) {
-    suppressHistoryPush = true;
-    store.setZoom(targetId);
-    suppressHistoryPush = false;
+
+// Strictly isolated Share View: never expose workspace, localStorage, or sync on #share=... links
+if (initialHash.startsWith('#share=')) {
+  enterShareMode(initialHash);
+} else {
+  applySidebarVisibility();
+
+  // Handle one-click device pairing link (`#sync=...`)
+  const pairing = parsePairingHash();
+  if (pairing) {
+    if (pairing.error) {
+      showToast(pairing.error, 'error');
+    } else {
+      setSavedToken(pairing.token);
+      store.updateSettings({ gistId: pairing.gistId, gistAutoSync: true }, true);
+      showToast('Device linked! Pulling your notes…');
+    }
+  }
+
+  // Handle bookmarkable `#node=<id>` deep link on initial load
+  if (initialHash.startsWith('#node=')) {
+    const targetId = decodeURIComponent(initialHash.slice('#node='.length));
+    if (store.getNode(targetId)) {
+      suppressHistoryPush = true;
+      store.setZoom(targetId);
+      suppressHistoryPush = false;
+    }
+  }
+
+  renderAll();
+
+  // Auto-pull latest notes on open if sync is configured
+  if (getSavedToken() && store.state.settings.gistId && store.state.settings.gistAutoSync !== false) {
+    performSync({ silent: true, source: 'boot' });
   }
 }
-
-renderAll();
 
 // Register lightweight offline Service Worker (https / localhost only)
 if (
@@ -4054,9 +4631,4 @@ if (
   (window.location.protocol === 'https:' || window.location.hostname === 'localhost')
 ) {
   navigator.serviceWorker.register('./sw.js').catch(() => {});
-}
-
-// Auto-pull latest notes on open if sync is configured
-if (getSavedToken() && store.state.settings.gistId && store.state.settings.gistAutoSync !== false) {
-  performSync({ silent: true, source: 'boot' });
 }

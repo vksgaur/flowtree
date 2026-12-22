@@ -262,6 +262,7 @@
     <button role="menuitem" data-menu="duplicate" type="button">Duplicate</button>
     <button role="menuitem" data-menu="copy-md" type="button">Copy as Markdown</button>
     <button role="menuitem" data-menu="copy-link" type="button">Copy link to bullet</button>
+    <button role="menuitem" data-menu="share" type="button">Share page / subtree…</button>
     <div class="menu-sep"></div>
     <button role="menuitem" data-menu="delete" type="button" class="danger">Delete <kbd>⌫</kbd></button>
   </div>
@@ -562,8 +563,110 @@
     </div>
   </dialog>
 
+  <!-- Share Page / Subtree Dialog -->
+  <dialog id="share-dialog" class="dialog modal-dialog" aria-labelledby="share-title">
+    <div class="modal-header">
+      <div class="sync-title-wrap">
+        <h2 id="share-title">Share Page</h2>
+        <span class="free-pill">Only this subtree</span>
+      </div>
+      <button class="icon-btn" type="button" data-close-dialog="share-dialog" aria-label="Close">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="share-summary-box">
+        <div id="share-target-name" class="share-target-name"></div>
+        <div id="share-target-meta" class="share-target-meta muted"></div>
+      </div>
+
+      <p class="share-privacy-note">
+        <strong>Private snapshot:</strong> Only this bullet and its nested children are included.
+        No other pages, parent items, settings, or GitHub sync data are ever included or accessible.
+        The link stays in the URL <code>#hash</code> fragment, so it is never sent to GitHub Pages servers.
+      </p>
+
+      <div class="pdf-export-options">
+        <div class="pdf-options-row">
+          <label class="pdf-option-field">
+            <span>Default view</span>
+            <select id="share-layout-select" class="pdf-select">
+              <option value="outline">Outline</option>
+              <option value="table">Table</option>
+            </select>
+          </label>
+        </div>
+        <div class="pdf-options-checks">
+          <label class="checkbox-label">
+            <input id="share-completed-check" type="checkbox" checked />
+            <span>Include completed items</span>
+          </label>
+          <label class="checkbox-label">
+            <input id="share-expand-check" type="checkbox" checked />
+            <span>Expand collapsed bullets</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="form-field" style="margin-top: 14px;">
+        <label for="share-url-input">Read-only share link</label>
+        <div class="share-url-row">
+          <input id="share-url-input" type="text" readonly autocomplete="off" spellcheck="false" />
+          <button id="share-copy-btn" class="btn btn-primary" type="button">Copy link</button>
+        </div>
+        <div id="share-size-info" class="share-size-info muted"></div>
+        <div id="share-warning" class="share-warning" hidden></div>
+      </div>
+
+      <hr class="modal-divider" />
+
+      <section class="modal-section">
+        <h3>More ways to share this page only</h3>
+        <p class="muted">A standalone HTML file works offline with no URL size limit and includes both Outline &amp; Table views plus PDF export.</p>
+        <div class="btn-row">
+          <button id="share-html-btn" class="btn" type="button">Download HTML file</button>
+          <button id="share-preview-btn" class="btn" type="button">Preview shared view ↗</button>
+        </div>
+      </section>
+    </div>
+  </dialog>
+
   <!-- Toast Container -->
   <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="true"></div>
+
+  <!-- Isolated Read-Only Shared Page Viewer (shown ONLY on #share=... URLs) -->
+  <div id="share-view" class="share-view" hidden>
+    <header class="share-topbar">
+      <div class="share-topbar-left">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 64 64" fill="none">
+            <rect width="64" height="64" rx="16" fill="currentColor"/>
+            <circle cx="19" cy="20" r="5.5" fill="var(--bg-canvas)"/>
+            <rect x="29" y="17" width="21" height="6" rx="3" fill="var(--bg-canvas)"/>
+            <circle cx="29" cy="34" r="4.5" fill="var(--bg-canvas)" fill-opacity="0.9"/>
+            <rect x="38" y="31.5" width="14" height="5" rx="2.5" fill="var(--bg-canvas)" fill-opacity="0.88"/>
+            <circle cx="29" cy="46.5" r="4.5" fill="var(--bg-canvas)" fill-opacity="0.65"/>
+            <rect x="38" y="44" width="10" height="5" rx="2.5" fill="var(--bg-canvas)" fill-opacity="0.65"/>
+          </svg>
+        </span>
+        <span class="share-brand-label"><strong>FlowTree</strong> · Read-only shared page</span>
+      </div>
+      <div class="share-topbar-right">
+        <div class="search-wrap" role="search">
+          <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          <input id="share-search-input" class="search-input" type="search" placeholder="Search this page…" aria-label="Search shared page" autocomplete="off" spellcheck="false" />
+        </div>
+        <div class="share-layout-switch" role="group" aria-label="View layout">
+          <button id="share-view-outline-btn" class="share-seg-btn active" type="button">Outline</button>
+          <button id="share-view-table-btn" class="share-seg-btn" type="button">Table</button>
+        </div>
+        <button id="share-view-pdf-btn" class="btn btn-sm" type="button">Export PDF</button>
+        <button id="share-view-md-btn" class="btn btn-sm desktop-only" type="button">Markdown</button>
+        <button id="share-view-save-btn" class="btn btn-sm btn-primary" type="button" title="Save a copy into your own FlowTree outline">Save copy</button>
+      </div>
+    </header>
+    <main id="share-view-main" class="share-view-main">
+      <div id="share-view-content" class="share-view-content"></div>
+    </main>
+  </div>
 
   <!-- Dedicated Print / PDF Export Container (hidden on screen, shown during PDF export) -->
   <div id="print-root" class="print-root" aria-hidden="true"></div>
