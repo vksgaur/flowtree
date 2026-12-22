@@ -1,4 +1,6 @@
-// FlowTree — Import / Export for JSON, OPML (Workflowy-compatible), and Markdown
+// FlowTree — Import / Export for JSON, OPML (Workflowy-compatible), Markdown, and PDF
+
+import { renderRichText, plainPreview, extractDates, describeDueDate } from './parser.js';
 
 function escapeXml(str) {
   return String(str || '')
@@ -98,6 +100,298 @@ export function exportMarkdown(state, startNodeId = state.rootId) {
     out += renderNode(cid, 0);
   }
   return out;
+}
+
+const PRINT_TAG_RE = /(^|[\s(])(#[a-zA-Z0-9][\w-]*)/g;
+
+export function extractTagsFromNode(node) {
+  if (!node) return [];
+  const combined = `${node.text || ''}\n${node.note || ''}`;
+  const seen = new Set();
+  const tags = [];
+  let m;
+  PRINT_TAG_RE.lastIndex = 0;
+  while ((m = PRINT_TAG_RE.exec(combined)) !== null) {
+    const raw = m[2];
+    const lower = raw.toLowerCase();
+    if (!seen.has(lower)) {
+      seen.add(lower);
+      tags.push(raw);
+    }
+  }
+  return tags;
+}
+
+export function extractDueBadgesFromNode(node) {
+  if (!node) return [];
+  const dates = [...extractDates(node.text), ...extractDates(node.note)];
+  if (!dates.length) return [];
+  const seen = new Set();
+  const unique = [];
+  dates.sort((a, b) => a.iso.localeCompare(b.iso));
+  for (const d of dates) {
+    if (seen.has(d.iso)) continue;
+    seen.add(d.iso);
+    const { label, status } = describeDueDate(d.iso);
+    unique.push({ iso: d.iso, token: d.token, label, status });
+  }
+  return unique;
+}
+
+/**
+ * Builds a clean, XSS-safe semantic DOM tree for browser Save-as-PDF printing.
+ * Supports both 'outline' and 'table' layouts.
+ */
+export function buildPrintDocument(
+  container,
+  state,
+  {
+    startNodeId = state.rootId,
+    breadcrumbs = [],
+    layout = 'outline',
+    expandCollapsed = true,
+    includeCompleted = true,
+    exportedAt = new Date(),
+  } = {}
+) {
+  container.textContent = '';
+  const startNode = state.nodes[startNodeId] || state.nodes[state.rootId];
+  if (!startNode) return { count: 0, title: 'FlowTree Outline' };
+
+  const doc = document.createElement('article');
+  doc.className = `print-doc is-layout-${layout}`;
+
+  // Header
+  const header = document.createElement('header');
+  header.className = 'print-header';
+
+  if (breadcrumbs.length > 1) {
+    const crumbEl = document.createElement('div');
+    crumbEl.className = 'print-breadcrumbs';
+    crumbEl.textContent = breadcrumbs
+      .slice(0, -1)
+      .map((n) => plainPreview(n.text) || 'Home')
+      .join(' › ');
+    header.appendChild(crumbEl);
+  }
+
+  const titleText = plainPreview(startNode.text) || 'FlowTree Outline';
+  const h1 = document.createElement('h1');
+  h1.className = 'print-title';
+  h1.textContent = titleText;
+  header.appendChild(h1);
+
+  if (startNode.note) {
+    const noteEl = document.createElement('div');
+    noteEl.className = 'print-root-note';
+    renderRichText(noteEl, startNode.note);
+    header.appendChild(noteEl);
+  }
+
+  // Gather visible rows in tree order for stats and table rendering
+  const rows = [];
+  let completedCount = 0;
+  const collect = (parentId, depth) => {
+    const parent = state.nodes[parentId];
+    if (!parent) return;
+    for (const cid of parent.children) {
+      const node = state.nodes[cid];
+      if (!node) continue;
+      if (!includeCompleted && node.completed) continue;
+      if (node.completed) completedCount += 1;
+      const hasChildren = node.children.length > 0;
+      const willExpand = expandCollapsed || !node.collapsed;
+      rows.push({
+        node,
+        depth,
+        hasChildren,
+        collapsed: hasChildren && !willExpand,
+      });
+      if (hasChildren && willExpand) {
+        collect(cid, depth + 1);
+      }
+    }
+  };
+  collect(startNode.id, 0);
+
+  const meta = document.createElement('div');
+  meta.className = 'print-meta';
+  const dateStr = exportedAt.toLocaleDateString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  });
+  const layoutLabel = layout === 'table' ? 'Table layout' : 'Outline layout';
+  meta.textContent = `Exported from FlowTree · ${dateStr} · ${layoutLabel} · ${rows.length} item${rows.length === 1 ? '' : 's'}${completedCount ? ` · ${completedCount} done` : ''}`;
+  header.appendChild(meta);
+
+  doc.appendChild(header);
+
+  if (rows.length === 0) {
+    const empty = document.createElement('p');
+    empty.className = 'print-empty';
+    empty.textContent = 'No items to display.';
+    doc.appendChild(empty);
+    container.appendChild(doc);
+    return { count: 0, title: titleText };
+  }
+
+  if (layout === 'table') {
+    const table = document.createElement('table');
+    table.className = 'print-table';
+
+    const thead = document.createElement('thead');
+    const headRow = document.createElement('tr');
+    for (const col of ['Item', 'Note', 'Tags', 'Due', 'Status']) {
+      const th = document.createElement('th');
+      th.textContent = col;
+      headRow.appendChild(th);
+    }
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+
+    const tbody = document.createElement('tbody');
+    for (const { node, depth, collapsed } of rows) {
+      const tr = document.createElement('tr');
+      if (node.completed) tr.classList.add('is-completed');
+      const hlColor = node.highlightColor || (node.highlighted ? 'yellow' : '');
+      if (hlColor) tr.classList.add(`is-hl-${hlColor}`);
+
+      // Item cell
+      const tdItem = document.createElement('td');
+      tdItem.className = 'print-col-item';
+      const itemInner = document.createElement('div');
+      itemInner.className = 'print-item-inner';
+      if (depth > 0) {
+        itemInner.style.paddingLeft = `${Math.min(depth, 8) * 14}px`;
+      }
+      const marker = document.createElement('span');
+      marker.className = `print-marker${node.starred ? ' is-starred' : ''}`;
+      marker.textContent = node.starred ? '★' : collapsed ? '▸' : '•';
+      itemInner.appendChild(marker);
+
+      const textSpan = document.createElement('span');
+      textSpan.className = 'print-item-text';
+      if (node.text) {
+        renderRichText(textSpan, node.text);
+      } else {
+        textSpan.textContent = 'Untitled';
+        textSpan.classList.add('is-muted');
+      }
+      itemInner.appendChild(textSpan);
+      tdItem.appendChild(itemInner);
+
+      // Note cell
+      const tdNote = document.createElement('td');
+      tdNote.className = 'print-col-note';
+      if (node.note) renderRichText(tdNote, node.note);
+
+      // Tags cell
+      const tdTags = document.createElement('td');
+      tdTags.className = 'print-col-tags';
+      const tags = extractTagsFromNode(node);
+      if (tags.length) {
+        for (const tag of tags) {
+          const pill = document.createElement('span');
+          pill.className = 'print-pill is-tag';
+          pill.textContent = tag;
+          tdTags.appendChild(pill);
+        }
+      }
+
+      // Due cell
+      const tdDue = document.createElement('td');
+      tdDue.className = 'print-col-due';
+      const dues = extractDueBadgesFromNode(node);
+      if (dues.length) {
+        for (const d of dues) {
+          const pill = document.createElement('span');
+          pill.className = `print-pill is-date is-${d.status}`;
+          pill.textContent = d.label;
+          tdDue.appendChild(pill);
+        }
+      }
+
+      // Status cell
+      const tdStatus = document.createElement('td');
+      tdStatus.className = 'print-col-status';
+      const statusPill = document.createElement('span');
+      statusPill.className = `print-pill ${node.completed ? 'is-done' : 'is-open'}`;
+      statusPill.textContent = node.completed ? 'Done' : 'Open';
+      tdStatus.appendChild(statusPill);
+
+      tr.append(tdItem, tdNote, tdTags, tdDue, tdStatus);
+      tbody.appendChild(tr);
+    }
+
+    table.appendChild(tbody);
+    doc.appendChild(table);
+  } else {
+    const buildList = (parentId) => {
+      const parent = state.nodes[parentId];
+      if (!parent || !parent.children.length) return null;
+      const ul = document.createElement('ul');
+      ul.className = 'print-outline-list';
+
+      for (const cid of parent.children) {
+        const node = state.nodes[cid];
+        if (!node) continue;
+        if (!includeCompleted && node.completed) continue;
+
+        const li = document.createElement('li');
+        li.className = 'print-outline-item';
+
+        const row = document.createElement('div');
+        row.className = 'print-outline-row';
+        if (node.completed) row.classList.add('is-completed');
+        const hlColor = node.highlightColor || (node.highlighted ? 'yellow' : '');
+        if (hlColor) row.classList.add(`is-hl-${hlColor}`);
+
+        const bullet = document.createElement('span');
+        bullet.className = `print-outline-bullet${node.starred ? ' is-starred' : ''}`;
+        bullet.textContent = node.completed ? '✓' : node.starred ? '★' : '•';
+        row.appendChild(bullet);
+
+        const body = document.createElement('div');
+        body.className = 'print-outline-body';
+
+        const textEl = document.createElement('div');
+        textEl.className = 'print-outline-text';
+        if (node.text) {
+          renderRichText(textEl, node.text);
+        } else {
+          textEl.textContent = 'Untitled';
+          textEl.classList.add('is-muted');
+        }
+        body.appendChild(textEl);
+
+        if (node.note) {
+          const noteEl = document.createElement('div');
+          noteEl.className = 'print-outline-note';
+          renderRichText(noteEl, node.note);
+          body.appendChild(noteEl);
+        }
+
+        row.appendChild(body);
+        li.appendChild(row);
+
+        const willExpand = expandCollapsed || !node.collapsed;
+        if (node.children.length > 0 && willExpand) {
+          const sub = buildList(cid);
+          if (sub) li.appendChild(sub);
+        }
+        ul.appendChild(li);
+      }
+
+      return ul.children.length ? ul : null;
+    };
+
+    const list = buildList(startNode.id);
+    if (list) doc.appendChild(list);
+  }
+
+  container.appendChild(doc);
+  return { count: rows.length, title: titleText };
 }
 
 /**

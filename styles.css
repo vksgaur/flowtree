@@ -2759,3 +2759,847 @@ code {
   border-radius: 3px;
   font-size: 11.5px;
 }
+
+/* ==========================================================================
+   Table Layout Mode & Export as PDF
+   ========================================================================== */
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Layout toggle button icon switching */
+.layout-toggle-btn .layout-icon-outline {
+  display: none;
+}
+
+:root[data-layout="table"] .layout-toggle-btn {
+  background: var(--bg-active);
+  color: var(--accent);
+}
+
+:root[data-layout="table"] .layout-toggle-btn .layout-icon-table {
+  display: none;
+}
+
+:root[data-layout="table"] .layout-toggle-btn .layout-icon-outline {
+  display: block;
+}
+
+/* Wider reading column in Table layout */
+:root[data-layout="table"] .document-column {
+  max-width: 1140px;
+}
+
+:root[data-layout="table"][data-density="compact"] .document-column {
+  max-width: 1220px;
+}
+
+:root[data-layout="table"][data-density="comfortable"] .document-column {
+  max-width: 1100px;
+}
+
+/* Table Container */
+.table-container {
+  margin-top: 4px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-canvas);
+  overflow: hidden;
+}
+
+.table-scroll {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.outline-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 14px;
+  line-height: 1.48;
+  min-width: 600px;
+}
+
+.outline-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  text-align: left;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  background: var(--bg-sidebar);
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--border-strong);
+  white-space: nowrap;
+}
+
+.outline-table .col-item {
+  width: 39%;
+  min-width: 190px;
+}
+
+.outline-table .col-note {
+  width: 23%;
+  min-width: 120px;
+}
+
+.outline-table .col-tags {
+  width: 12%;
+  min-width: 74px;
+}
+
+.outline-table .col-due {
+  width: 10%;
+  min-width: 74px;
+}
+
+.outline-table .col-status {
+  width: 8%;
+  min-width: 68px;
+}
+
+.outline-table .col-actions {
+  width: 8%;
+  min-width: 74px;
+  text-align: right;
+}
+
+.table-row td {
+  padding: 8px 10px;
+  vertical-align: top;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  transition: background 110ms ease;
+}
+
+.table-row td.table-cell-actions {
+  padding-left: 4px;
+  padding-right: 8px;
+  white-space: nowrap;
+  text-align: right;
+}
+
+.table-row:last-child td {
+  border-bottom: none;
+}
+
+.table-row:hover td {
+  background: var(--bg-hover);
+}
+
+.table-row.is-completed td.table-cell-item,
+.table-row.is-completed td.table-cell-note {
+  color: var(--text-completed);
+}
+
+.table-row.is-completed .table-item-view {
+  text-decoration: line-through;
+  text-decoration-color: var(--text-completed);
+}
+
+.table-row.is-search-match td {
+  background: rgba(59, 99, 214, 0.045);
+}
+
+.table-row.is-hl-yellow td {
+  background: rgba(254, 240, 138, 0.3);
+}
+
+.table-row.is-hl-yellow td:first-child {
+  box-shadow: inset 3px 0 0 #eab308;
+}
+
+.table-row.is-hl-green td {
+  background: rgba(167, 243, 208, 0.3);
+}
+
+.table-row.is-hl-green td:first-child {
+  box-shadow: inset 3px 0 0 #10b981;
+}
+
+.table-row.is-hl-red td {
+  background: rgba(254, 202, 202, 0.32);
+}
+
+.table-row.is-hl-red td:first-child {
+  box-shadow: inset 3px 0 0 #ef4444;
+}
+
+.table-row.is-hl-blue td {
+  background: rgba(191, 219, 254, 0.36);
+}
+
+.table-row.is-hl-blue td:first-child {
+  box-shadow: inset 3px 0 0 #3b82f6;
+}
+
+:root[data-theme="dark"] .table-row.is-hl-yellow td {
+  background: rgba(250, 204, 21, 0.12);
+}
+
+:root[data-theme="dark"] .table-row.is-hl-green td {
+  background: rgba(52, 211, 153, 0.12);
+}
+
+:root[data-theme="dark"] .table-row.is-hl-red td {
+  background: rgba(248, 113, 113, 0.13);
+}
+
+:root[data-theme="dark"] .table-row.is-hl-blue td {
+  background: rgba(96, 165, 250, 0.13);
+}
+
+/* Tree-indented Item Cell */
+.table-item-wrap {
+  display: flex;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.table-row-controls {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  flex-shrink: 0;
+  margin-right: 2px;
+}
+
+.table-row-controls .toggle-btn {
+  opacity: 0.35;
+}
+
+.table-row:hover .table-row-controls .toggle-btn,
+.table-row:focus-within .table-row-controls .toggle-btn,
+.table-row-controls .toggle-btn.is-collapsed {
+  opacity: 1;
+}
+
+.table-text-stack {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  align-items: start;
+}
+
+.table-item-view,
+.table-item-input,
+.table-note-view,
+.table-note-input {
+  grid-area: 1 / 1;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.48;
+  min-height: 21px;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.table-item-view,
+.table-item-input {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.table-row.is-depth-0 .table-item-view,
+.table-row.is-depth-0 .table-item-input {
+  font-weight: 600;
+}
+
+.table-note-view,
+.table-note-input {
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.table-item-view,
+.table-note-view {
+  cursor: text;
+  white-space: pre-wrap;
+}
+
+.table-item-view.is-placeholder,
+.table-note-view.is-placeholder {
+  color: var(--text-muted);
+  opacity: 0.55;
+  font-weight: 400;
+}
+
+.table-item-input,
+.table-note-input {
+  resize: none;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.table-text-stack.is-editing .table-item-view,
+.table-text-stack.is-editing .table-note-view {
+  visibility: hidden;
+}
+
+.table-text-stack.is-editing .table-item-input,
+.table-text-stack.is-editing .table-note-input {
+  opacity: 1;
+  pointer-events: auto;
+  outline: none;
+}
+
+.table-pills-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+
+.table-tag-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  background: var(--bg-tag);
+  color: var(--text-tag);
+  transition: background 110ms ease;
+  white-space: nowrap;
+}
+
+.table-tag-pill:hover {
+  background: var(--bg-tag-hover);
+}
+
+.table-status-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-canvas);
+  color: var(--text-secondary);
+  white-space: nowrap;
+  transition: background 110ms ease, color 110ms ease, border-color 110ms ease;
+}
+
+.table-status-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.table-status-btn.is-done {
+  border-color: rgba(26, 127, 76, 0.35);
+  background: rgba(26, 127, 76, 0.1);
+  color: var(--success);
+}
+
+:root[data-theme="dark"] .table-status-btn.is-done {
+  border-color: rgba(76, 195, 138, 0.35);
+  background: rgba(76, 195, 138, 0.14);
+}
+
+.table-row-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 1px;
+  opacity: 0.45;
+  transition: opacity 120ms ease;
+}
+
+.table-row-actions .row-action-btn {
+  width: 22px;
+  height: 22px;
+}
+
+.table-row:hover .table-row-actions,
+.table-row:focus-within .table-row-actions {
+  opacity: 1;
+}
+
+.table-empty-dash {
+  color: var(--text-muted);
+  opacity: 0.4;
+  font-size: 12px;
+}
+
+/* Reading density adjustments for Table mode */
+:root[data-density="compact"] .table-row td {
+  padding: 5px 10px;
+}
+
+:root[data-density="compact"] .table-item-view,
+:root[data-density="compact"] .table-item-input {
+  font-size: 13px;
+  line-height: 1.38;
+}
+
+:root[data-density="comfortable"] .table-row td {
+  padding: 11px 14px;
+}
+
+:root[data-density="comfortable"] .table-item-view,
+:root[data-density="comfortable"] .table-item-input {
+  font-size: 15px;
+  line-height: 1.56;
+}
+
+/* PDF Export Options Box inside Import / Export dialog */
+.pdf-export-options {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-sidebar);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pdf-options-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.pdf-option-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--text-secondary);
+}
+
+.pdf-select {
+  height: 30px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-family: var(--font-sans);
+}
+
+.pdf-select:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.pdf-options-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.pdf-options-checks .checkbox-label {
+  margin: 0;
+  font-size: 12.5px;
+}
+
+/* Dedicated Print / PDF Export Container */
+.print-root {
+  display: none;
+}
+
+@media print {
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  /* When exporting via Export as PDF, print only the clean #print-root snapshot */
+  body.is-pdf-exporting .app-shell,
+  body.is-pdf-exporting .quick-capture-fab,
+  body.is-pdf-exporting .format-bar,
+  body.is-pdf-exporting .toast-container,
+  body.is-pdf-exporting .node-menu,
+  body.is-pdf-exporting .wiki-picker,
+  body.is-pdf-exporting .zen-exit-btn,
+  body.is-pdf-exporting dialog {
+    display: none !important;
+  }
+
+  body.is-pdf-exporting .print-root {
+    display: block !important;
+    background: #ffffff !important;
+    color: #111827 !important;
+    padding: 0;
+    font-family: var(--font-sans);
+  }
+
+  .print-doc {
+    max-width: 100%;
+  }
+
+  .print-header {
+    margin-bottom: 18px;
+    padding-bottom: 12px;
+    border-bottom: 1.5px solid #d1d5db;
+  }
+
+  .print-breadcrumbs {
+    font-size: 11px;
+    color: #6b7280;
+    margin-bottom: 4px;
+  }
+
+  .print-title {
+    margin: 0;
+    font-size: 22px;
+    font-weight: 700;
+    line-height: 1.25;
+    color: #111827;
+  }
+
+  .print-root-note {
+    margin-top: 6px;
+    font-size: 12.5px;
+    color: #4b5563;
+    line-height: 1.45;
+  }
+
+  .print-meta {
+    margin-top: 6px;
+    font-size: 10.5px;
+    color: #6b7280;
+  }
+
+  .print-empty {
+    font-size: 13px;
+    color: #6b7280;
+  }
+
+  /* Outline PDF Layout */
+  .print-outline-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  .print-outline-list .print-outline-list {
+    margin-left: 10px;
+    padding-left: 14px;
+    border-left: 1px solid #d1d5db;
+  }
+
+  .print-outline-item {
+    margin: 0;
+  }
+
+  .print-outline-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 3px 6px 3px 4px;
+    border-radius: 3px;
+    break-inside: avoid;
+  }
+
+  .print-outline-row.is-hl-yellow {
+    background: #fef9c3;
+    box-shadow: inset 3px 0 0 #eab308;
+  }
+
+  .print-outline-row.is-hl-green {
+    background: #d1fae5;
+    box-shadow: inset 3px 0 0 #10b981;
+  }
+
+  .print-outline-row.is-hl-red {
+    background: #fee2e2;
+    box-shadow: inset 3px 0 0 #ef4444;
+  }
+
+  .print-outline-row.is-hl-blue {
+    background: #dbeafe;
+    box-shadow: inset 3px 0 0 #3b82f6;
+  }
+
+  .print-outline-bullet {
+    width: 14px;
+    flex-shrink: 0;
+    font-size: 13px;
+    line-height: 1.45;
+    color: #4b5563;
+    text-align: center;
+  }
+
+  .print-outline-bullet.is-starred {
+    color: #d97706;
+  }
+
+  .print-outline-body {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .print-outline-text {
+    font-size: 12.5px;
+    line-height: 1.45;
+    color: #111827;
+    word-break: break-word;
+  }
+
+  .print-outline-row.is-completed .print-outline-text {
+    color: #6b7280;
+    text-decoration: line-through;
+  }
+
+  .print-outline-note {
+    margin-top: 2px;
+    font-size: 11px;
+    line-height: 1.4;
+    color: #4b5563;
+    white-space: pre-wrap;
+  }
+
+  /* Table PDF Layout */
+  .print-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 11px;
+    line-height: 1.4;
+    table-layout: fixed;
+  }
+
+  .print-table thead {
+    display: table-header-group;
+  }
+
+  .print-table tr {
+    break-inside: avoid;
+  }
+
+  .print-table th {
+    text-align: left;
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: #374151;
+    background: #f3f4f6;
+    border-top: 1px solid #d1d5db;
+    border-bottom: 1.5px solid #9ca3af;
+    padding: 6px 8px;
+  }
+
+  .print-table td {
+    padding: 6px 8px;
+    vertical-align: top;
+    border-bottom: 1px solid #e5e7eb;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+  }
+
+  .print-col-item {
+    width: 39%;
+  }
+
+  .print-col-note {
+    width: 27%;
+    color: #4b5563;
+  }
+
+  .print-col-tags {
+    width: 13%;
+  }
+
+  .print-col-due {
+    width: 12%;
+  }
+
+  .print-col-status {
+    width: 9%;
+  }
+
+  .print-table tr.is-completed td {
+    color: #6b7280;
+  }
+
+  .print-table tr.is-completed .print-item-text {
+    text-decoration: line-through;
+  }
+
+  .print-table tr.is-hl-yellow td {
+    background: #fef9c3;
+  }
+
+  .print-table tr.is-hl-yellow td:first-child {
+    box-shadow: inset 3px 0 0 #eab308;
+  }
+
+  .print-table tr.is-hl-green td {
+    background: #d1fae5;
+  }
+
+  .print-table tr.is-hl-green td:first-child {
+    box-shadow: inset 3px 0 0 #10b981;
+  }
+
+  .print-table tr.is-hl-red td {
+    background: #fee2e2;
+  }
+
+  .print-table tr.is-hl-red td:first-child {
+    box-shadow: inset 3px 0 0 #ef4444;
+  }
+
+  .print-table tr.is-hl-blue td {
+    background: #dbeafe;
+  }
+
+  .print-table tr.is-hl-blue td:first-child {
+    box-shadow: inset 3px 0 0 #3b82f6;
+  }
+
+  .print-item-inner {
+    display: flex;
+    align-items: flex-start;
+    gap: 5px;
+  }
+
+  .print-marker {
+    color: #4b5563;
+    flex-shrink: 0;
+  }
+
+  .print-marker.is-starred {
+    color: #d97706;
+  }
+
+  .print-pill {
+    display: inline-block;
+    padding: 1px 5px;
+    margin: 0 3px 2px 0;
+    border-radius: 999px;
+    font-size: 9.5px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .print-pill.is-tag {
+    background: #e0e7ff;
+    color: #1e40af;
+  }
+
+  .print-pill.is-date.is-overdue {
+    background: #fee2e2;
+    color: #b91c1c;
+  }
+
+  .print-pill.is-date.is-today {
+    background: #fef3c7;
+    color: #92400e;
+  }
+
+  .print-pill.is-date.is-upcoming {
+    background: #f3f4f6;
+    color: #374151;
+  }
+
+  .print-pill.is-done {
+    background: #d1fae5;
+    color: #065f46;
+  }
+
+  .print-pill.is-open {
+    background: #f3f4f6;
+    color: #374151;
+  }
+
+  .print-doc .inline-tag {
+    background: #e0e7ff;
+    color: #1e40af;
+  }
+
+  .print-doc .inline-mention {
+    background: #ede9fe;
+    color: #5b21b6;
+  }
+
+  .print-doc .inline-mark {
+    background: #fef08a;
+    color: #111827;
+  }
+
+  .print-doc .inline-code {
+    background: #f3f4f6;
+    color: #111827;
+  }
+
+  .print-doc .inline-link {
+    color: #1d4ed8;
+    text-decoration: underline;
+  }
+
+  .is-muted {
+    color: #9ca3af;
+    font-style: italic;
+  }
+
+  /* Fallback print improvements when user triggers browser Print directly */
+  .table-container {
+    border-color: #d1d5db !important;
+    overflow: visible !important;
+  }
+
+  .table-scroll {
+    overflow: visible !important;
+  }
+
+  .outline-table {
+    min-width: 0 !important;
+  }
+
+  .outline-table thead {
+    display: table-header-group;
+  }
+
+  .outline-table thead th {
+    position: static !important;
+    background: #f3f4f6 !important;
+    color: #111827 !important;
+  }
+
+  .table-row {
+    break-inside: avoid;
+  }
+
+  .outline-table .col-actions,
+  .table-cell-actions {
+    display: none !important;
+  }
+}
+
+@media (max-width: 768px) {
+  .outline-table {
+    min-width: 620px;
+  }
+
+  .table-row-actions {
+    opacity: 1;
+  }
+}

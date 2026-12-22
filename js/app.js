@@ -12,6 +12,9 @@ import {
   exportJSON,
   exportOPML,
   exportMarkdown,
+  buildPrintDocument,
+  extractTagsFromNode,
+  extractDueBadgesFromNode,
   parseMarkdown,
   parseImportedContent,
   triggerDownload,
@@ -75,6 +78,8 @@ const el = {
   redoBtn: document.getElementById('redo-btn'),
   expandAllBtn: document.getElementById('expand-all-btn'),
   collapseAllBtn: document.getElementById('collapse-all-btn'),
+  layoutToggleBtn: document.getElementById('layout-toggle-btn'),
+  exportPdfTopbarBtn: document.getElementById('export-pdf-topbar-btn'),
   zenToggleBtn: document.getElementById('zen-toggle-btn'),
   zenExitBtn: document.getElementById('zen-exit-btn'),
 
@@ -84,6 +89,8 @@ const el = {
   searchBannerText: document.getElementById('search-banner-text'),
   searchBannerClear: document.getElementById('search-banner-clear'),
   treeRoot: document.getElementById('tree-root'),
+  tableContainer: document.getElementById('table-container'),
+  tableBody: document.getElementById('table-body'),
   emptyState: document.getElementById('empty-state'),
   emptyStateMsg: document.getElementById('empty-state-msg'),
   addRootItemBtn: document.getElementById('add-root-item-btn'),
@@ -112,6 +119,12 @@ const el = {
   exportJsonBtn: document.getElementById('export-json-btn'),
   exportOpmlBtn: document.getElementById('export-opml-btn'),
   exportMdBtn: document.getElementById('export-md-btn'),
+  exportPdfBtn: document.getElementById('export-pdf-btn'),
+  pdfScopeSelect: document.getElementById('pdf-scope-select'),
+  pdfLayoutSelect: document.getElementById('pdf-layout-select'),
+  pdfExpandCheck: document.getElementById('pdf-expand-check'),
+  pdfCompletedCheck: document.getElementById('pdf-completed-check'),
+  printRoot: document.getElementById('print-root'),
   importFileInput: document.getElementById('import-file-input'),
   loadDemoBtn: document.getElementById('load-demo-btn'),
   clearCompletedBtn: document.getElementById('clear-completed-btn'),
@@ -298,6 +311,39 @@ function cycleDensity() {
   store.updateSettings({ density: next }, true);
   applyDensity();
   showToast(`Reading density: ${next}`);
+}
+
+function getCurrentLayout() {
+  return store.state.settings.layout === 'table' ? 'table' : 'outline';
+}
+
+function applyLayout() {
+  const layout = getCurrentLayout();
+  const isTable = layout === 'table';
+  document.documentElement.setAttribute('data-layout', layout);
+  if (el.treeRoot) el.treeRoot.hidden = isTable;
+  if (el.tableContainer) el.tableContainer.hidden = !isTable;
+  if (el.layoutToggleBtn) {
+    const label = isTable ? 'Switch to outline layout' : 'Switch to table layout';
+    el.layoutToggleBtn.title = label;
+    el.layoutToggleBtn.setAttribute('aria-label', label);
+    el.layoutToggleBtn.setAttribute('aria-pressed', String(isTable));
+  }
+}
+
+function toggleLayout(forceLayout) {
+  const current = getCurrentLayout();
+  const next =
+    forceLayout === 'table' || forceLayout === 'outline'
+      ? forceLayout
+      : current === 'table'
+        ? 'outline'
+        : 'table';
+  if (next === current) return;
+  store.updateSettings({ layout: next }, true);
+  applyLayout();
+  renderTree();
+  showToast(`Layout: ${next === 'table' ? 'Table' : 'Outline'}`);
 }
 
 function applySidebarVisibility() {
@@ -515,6 +561,7 @@ function updateSyncUI() {
 function renderAll() {
   applyTheme();
   applyDensity();
+  applyLayout();
   renderBreadcrumbs();
   renderZoomHeader();
   renderTree();
@@ -1690,8 +1737,9 @@ function renderTree() {
   const zoomNode = store.getZoomNode();
   const hideCompleted = store.state.settings.hideCompleted;
   const search = computeSearchMatches();
+  const layout = getCurrentLayout();
 
-  el.treeRoot.textContent = '';
+  applyLayout();
 
   if (search) {
     const hitCount = search.directHits.size;
@@ -1704,21 +1752,28 @@ function renderTree() {
     el.searchBanner.hidden = true;
   }
 
-  const fragment = document.createDocumentFragment();
   let renderedCount = 0;
 
-  for (const childId of zoomNode.children) {
-    const li = buildNodeElement(childId, hideCompleted, search);
-    if (li) {
-      fragment.appendChild(li);
-      renderedCount += 1;
+  if (layout === 'table' && el.tableBody) {
+    el.treeRoot.textContent = '';
+    renderedCount = renderTable(zoomNode, hideCompleted, search);
+  } else {
+    if (el.tableBody) el.tableBody.textContent = '';
+    el.treeRoot.textContent = '';
+    const fragment = document.createDocumentFragment();
+    for (const childId of zoomNode.children) {
+      const li = buildNodeElement(childId, hideCompleted, search);
+      if (li) {
+        fragment.appendChild(li);
+        renderedCount += 1;
+      }
     }
+    el.treeRoot.appendChild(fragment);
   }
-
-  el.treeRoot.appendChild(fragment);
 
   if (renderedCount === 0) {
     el.emptyState.hidden = false;
+    if (el.tableContainer && layout === 'table') el.tableContainer.hidden = true;
     if (search) {
       el.emptyStateMsg.textContent = `No bullets match “${searchQuery.trim()}”.`;
     } else if (hideCompleted && zoomNode.children.length > 0) {
@@ -1729,6 +1784,405 @@ function renderTree() {
   } else {
     el.emptyState.hidden = true;
   }
+}
+
+function populateTableTagAndDueCells(node, tdTags, tdDue) {
+  tdTags.textContent = '';
+  const tags = extractTagsFromNode(node);
+  if (tags.length) {
+    const wrap = document.createElement('div');
+    wrap.className = 'table-pills-wrap';
+    for (const tag of tags) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'table-tag-pill';
+      btn.textContent = tag;
+      btn.title = `Filter by ${tag}`;
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        setSearchQuery(tag);
+      });
+      wrap.appendChild(btn);
+    }
+    tdTags.appendChild(wrap);
+  } else {
+    const dash = document.createElement('span');
+    dash.className = 'table-empty-dash';
+    dash.textContent = '—';
+    tdTags.appendChild(dash);
+  }
+
+  tdDue.textContent = '';
+  const dues = extractDueBadgesFromNode(node);
+  if (dues.length) {
+    const wrap = document.createElement('div');
+    wrap.className = 'table-pills-wrap';
+    for (const d of dues) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `inline-date is-${d.status}`;
+      btn.textContent = d.label;
+      btn.title = `Due ${d.iso} — click to filter`;
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        setSearchQuery(d.token);
+      });
+      wrap.appendChild(btn);
+    }
+    tdDue.appendChild(wrap);
+  } else {
+    const dash = document.createElement('span');
+    dash.className = 'table-empty-dash';
+    dash.textContent = '—';
+    tdDue.appendChild(dash);
+  }
+}
+
+function renderTable(zoomNode, hideCompleted, search) {
+  el.tableBody.textContent = '';
+  const fragment = document.createDocumentFragment();
+  let count = 0;
+
+  const walk = (parentId, depth) => {
+    const parent = store.getNode(parentId);
+    if (!parent) return;
+    for (const cid of parent.children) {
+      const node = store.getNode(cid);
+      if (!node) continue;
+      if (search && !search.visibleIds.has(cid)) continue;
+      if (!search && hideCompleted && node.completed) continue;
+
+      const hasChildren = node.children.length > 0;
+      const isCollapsed = search ? false : node.collapsed;
+      const tr = buildTableRowElement(cid, node, depth, hasChildren, isCollapsed, search);
+      fragment.appendChild(tr);
+      count += 1;
+
+      if (hasChildren && !isCollapsed) {
+        walk(cid, depth + 1);
+      }
+    }
+  };
+
+  walk(zoomNode.id, 0);
+  el.tableBody.appendChild(fragment);
+  return count;
+}
+
+function buildTableRowElement(nodeId, node, depth, hasChildren, isCollapsed, search) {
+  const tr = document.createElement('tr');
+  tr.className = `table-row is-depth-${Math.min(depth, 6)}`;
+  tr.dataset.nodeId = nodeId;
+  if (node.completed) tr.classList.add('is-completed');
+  const hlColor = node.highlightColor || (node.highlighted ? 'yellow' : '');
+  if (hlColor) tr.classList.add(`is-hl-${hlColor}`);
+  if (search?.directHits.has(nodeId)) tr.classList.add('is-search-match');
+
+  tr.addEventListener('contextmenu', (e) => {
+    if (e.shiftKey) return;
+    const targetEl = e.target;
+    if (
+      (targetEl.tagName === 'TEXTAREA' || targetEl.tagName === 'INPUT') &&
+      (targetEl.selectionStart ?? 0) !== (targetEl.selectionEnd ?? 0)
+    ) {
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    openNodeMenu(nodeId, tr, { x: e.clientX, y: e.clientY });
+  });
+
+  // --- Item Cell ---
+  const tdItem = document.createElement('td');
+  tdItem.className = 'table-cell-item';
+  const itemWrap = document.createElement('div');
+  itemWrap.className = 'table-item-wrap';
+  if (depth > 0) {
+    itemWrap.style.paddingLeft = `${Math.min(depth, 6) * 18}px`;
+  }
+
+  const controls = document.createElement('div');
+  controls.className = 'table-row-controls';
+
+  const toggleBtn = document.createElement('button');
+  toggleBtn.type = 'button';
+  toggleBtn.className = `toggle-btn${hasChildren ? '' : ' is-empty'}${isCollapsed ? ' is-collapsed' : ''}`;
+  toggleBtn.tabIndex = -1;
+  toggleBtn.setAttribute('aria-label', isCollapsed ? 'Expand' : 'Collapse');
+  toggleBtn.appendChild(createCaretIcon());
+  toggleBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    store.toggleCollapse(nodeId);
+  });
+
+  const bulletBtn = document.createElement('button');
+  bulletBtn.type = 'button';
+  bulletBtn.tabIndex = -1;
+  bulletBtn.className = `bullet-btn${hasChildren ? ' has-children' : ''}${isCollapsed ? ' is-collapsed' : ''}${node.starred ? ' is-starred' : ''}`;
+  bulletBtn.title = 'Click to zoom in';
+  bulletBtn.setAttribute('aria-label', `Zoom into ${plainPreview(node.text) || 'bullet'}`);
+  const dot = document.createElement('span');
+  dot.className = 'bullet-dot';
+  bulletBtn.appendChild(dot);
+  bulletBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    store.setZoom(nodeId);
+  });
+
+  controls.append(toggleBtn, bulletBtn);
+
+  const itemStack = document.createElement('div');
+  itemStack.className = 'table-text-stack';
+
+  const itemView = document.createElement('div');
+  itemView.className = `table-item-view${node.text ? '' : ' is-placeholder'}`;
+  if (node.text) {
+    renderRichText(itemView, node.text, richTextOpts(search?.query || ''));
+  } else {
+    itemView.textContent = 'Untitled';
+  }
+
+  const itemInput = document.createElement('textarea');
+  itemInput.className = 'table-item-input';
+  itemInput.rows = 1;
+  itemInput.value = node.text;
+  itemInput.dataset.field = 'text';
+  itemInput.setAttribute('aria-label', 'Bullet text');
+  itemInput.spellcheck = true;
+
+  itemView.addEventListener('click', () => {
+    itemStack.classList.add('is-editing');
+    itemInput.focus();
+    autoResizeTextarea(itemInput);
+    const len = itemInput.value.length;
+    itemInput.setSelectionRange(len, len);
+  });
+
+  itemInput.addEventListener('focus', () => {
+    activeNodeId = nodeId;
+    itemStack.classList.add('is-editing');
+    autoResizeTextarea(itemInput);
+    updateMobileToolbar();
+  });
+
+  itemInput.addEventListener('input', () => {
+    if (itemInput.value.includes('\n')) {
+      const caret = itemInput.selectionStart ?? itemInput.value.length;
+      itemInput.value = itemInput.value.replace(/\r?\n/g, ' ');
+      itemInput.setSelectionRange(caret, caret);
+    }
+    store.updateText(nodeId, itemInput.value);
+    autoResizeTextarea(itemInput);
+  });
+
+  itemInput.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+      e.preventDefault();
+      store.toggleComplete(nodeId);
+      return;
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      itemInput.blur();
+      return;
+    }
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      const newId = store.splitNode(nodeId, itemInput.selectionStart ?? itemInput.value.length);
+      if (newId) focusNodeField(newId, 'text', 0);
+      return;
+    }
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      const changed = e.shiftKey ? store.outdent(nodeId) : store.indent(nodeId);
+      if (changed) focusNodeField(nodeId, 'text', itemInput.selectionStart ?? 'end');
+      return;
+    }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      const order = getRenderedNodeOrder();
+      const idx = order.indexOf(nodeId);
+      const nextId = e.key === 'ArrowDown' ? order[idx + 1] : order[idx - 1];
+      if (nextId) {
+        e.preventDefault();
+        focusNodeField(nextId, 'text', 'end');
+      }
+    }
+  });
+
+  itemStack.append(itemView, itemInput);
+  itemWrap.append(controls, itemStack);
+
+  if (hasChildren && isCollapsed) {
+    const subStats = store.getSubtreeStats(nodeId);
+    const pill = document.createElement('button');
+    pill.type = 'button';
+    pill.tabIndex = -1;
+    const allDone = subStats.completed > 0 && subStats.completed === subStats.total;
+    pill.className = `child-count-pill${allDone ? ' is-all-done' : ''}`;
+    pill.textContent = subStats.completed > 0 ? `${subStats.completed}/${subStats.total}` : String(subStats.total);
+    pill.title = subStats.completed > 0
+      ? `${subStats.completed} of ${subStats.total} items done — click to expand`
+      : `${subStats.total} nested item${subStats.total === 1 ? '' : 's'} — click to expand`;
+    pill.addEventListener('click', (e) => {
+      e.stopPropagation();
+      store.toggleCollapse(nodeId, false);
+    });
+    itemWrap.appendChild(pill);
+  }
+
+  tdItem.appendChild(itemWrap);
+
+  // --- Note Cell ---
+  const tdNote = document.createElement('td');
+  tdNote.className = 'table-cell-note';
+  const noteStack = document.createElement('div');
+  noteStack.className = 'table-text-stack';
+
+  const noteView = document.createElement('div');
+  noteView.className = `table-note-view${node.note ? '' : ' is-placeholder'}`;
+  if (node.note) {
+    renderRichText(noteView, node.note, richTextOpts(search?.query || ''));
+  } else {
+    noteView.textContent = 'Add note…';
+  }
+
+  const noteInput = document.createElement('textarea');
+  noteInput.className = 'table-note-input';
+  noteInput.rows = 1;
+  noteInput.value = node.note;
+  noteInput.placeholder = 'Note…';
+  noteInput.dataset.field = 'note';
+  noteInput.setAttribute('aria-label', 'Bullet note');
+
+  noteView.addEventListener('click', () => {
+    noteStack.classList.add('is-editing');
+    noteInput.focus();
+    autoResizeTextarea(noteInput);
+    const len = noteInput.value.length;
+    noteInput.setSelectionRange(len, len);
+  });
+
+  noteInput.addEventListener('focus', () => {
+    activeNodeId = nodeId;
+    noteStack.classList.add('is-editing');
+    autoResizeTextarea(noteInput);
+    updateMobileToolbar();
+  });
+
+  noteInput.addEventListener('input', () => {
+    store.updateNote(nodeId, noteInput.value);
+    autoResizeTextarea(noteInput);
+  });
+
+  noteInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' || ((e.metaKey || e.ctrlKey) && e.key === 'Enter')) {
+      e.preventDefault();
+      noteInput.blur();
+    }
+  });
+
+  noteStack.append(noteView, noteInput);
+  tdNote.appendChild(noteStack);
+
+  // --- Tags & Due Cells ---
+  const tdTags = document.createElement('td');
+  tdTags.className = 'table-cell-tags';
+  const tdDue = document.createElement('td');
+  tdDue.className = 'table-cell-due';
+  populateTableTagAndDueCells(node, tdTags, tdDue);
+
+  // Update formatted text & derived Tags/Due cells on blur
+  itemInput.addEventListener('blur', () => {
+    itemStack.classList.remove('is-editing');
+    const latest = store.getNode(nodeId);
+    if (latest) {
+      itemView.className = `table-item-view${latest.text ? '' : ' is-placeholder'}`;
+      if (latest.text) {
+        renderRichText(itemView, latest.text, richTextOpts(searchQuery.trim()));
+      } else {
+        itemView.textContent = 'Untitled';
+      }
+      populateTableTagAndDueCells(latest, tdTags, tdDue);
+    }
+    setTimeout(updateMobileToolbar, 120);
+  });
+
+  noteInput.addEventListener('blur', () => {
+    noteStack.classList.remove('is-editing');
+    const latest = store.getNode(nodeId);
+    if (latest) {
+      noteView.className = `table-note-view${latest.note ? '' : ' is-placeholder'}`;
+      if (latest.note) {
+        renderRichText(noteView, latest.note, richTextOpts(searchQuery.trim()));
+      } else {
+        noteView.textContent = 'Add note…';
+      }
+      populateTableTagAndDueCells(latest, tdTags, tdDue);
+    }
+    setTimeout(updateMobileToolbar, 120);
+  });
+
+  // --- Status Cell ---
+  const tdStatus = document.createElement('td');
+  tdStatus.className = 'table-cell-status';
+  const statusBtn = document.createElement('button');
+  statusBtn.type = 'button';
+  statusBtn.className = `table-status-btn${node.completed ? ' is-done' : ''}`;
+  statusBtn.textContent = node.completed ? '✓ Done' : 'Open';
+  statusBtn.title = node.completed ? 'Mark open' : 'Mark complete';
+  statusBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    store.toggleComplete(nodeId);
+  });
+  tdStatus.appendChild(statusBtn);
+
+  // --- Actions Cell ---
+  const tdActions = document.createElement('td');
+  tdActions.className = 'table-cell-actions';
+  const actions = document.createElement('div');
+  actions.className = 'table-row-actions';
+
+  const starBtn = document.createElement('button');
+  starBtn.type = 'button';
+  starBtn.tabIndex = -1;
+  starBtn.className = `row-action-btn${node.starred ? ' is-starred' : ''}`;
+  starBtn.textContent = node.starred ? '★' : '☆';
+  starBtn.title = node.starred ? 'Unstar' : 'Star';
+  starBtn.setAttribute('aria-label', starBtn.title);
+  starBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    store.toggleStar(nodeId);
+  });
+
+  const zoomBtn = document.createElement('button');
+  zoomBtn.type = 'button';
+  zoomBtn.tabIndex = -1;
+  zoomBtn.className = 'row-action-btn';
+  zoomBtn.title = 'Zoom in';
+  zoomBtn.setAttribute('aria-label', 'Zoom in');
+  zoomBtn.appendChild(createSmallIcon('M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7'));
+  zoomBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    store.setZoom(nodeId);
+  });
+
+  const moreBtn = document.createElement('button');
+  moreBtn.type = 'button';
+  moreBtn.tabIndex = -1;
+  moreBtn.className = 'row-action-btn';
+  moreBtn.textContent = '⋯';
+  moreBtn.title = 'More actions';
+  moreBtn.setAttribute('aria-label', 'More actions');
+  moreBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    openNodeMenu(nodeId, moreBtn);
+  });
+
+  actions.append(starBtn, zoomBtn, moreBtn);
+  tdActions.appendChild(actions);
+
+  tr.append(tdItem, tdNote, tdTags, tdDue, tdStatus, tdActions);
+  return tr;
 }
 
 function buildNodeElement(nodeId, hideCompleted, search) {
@@ -2151,6 +2605,21 @@ function enterTextEdit(row, input, caret = 'end') {
 }
 
 function focusNodeField(nodeId, field = 'text', caret = 'end') {
+  if (getCurrentLayout() === 'table' && el.tableBody) {
+    const tr = el.tableBody.querySelector(`tr[data-node-id="${CSS.escape(nodeId)}"]`);
+    if (!tr) return false;
+    const inputSelector = field === 'note' ? '.table-note-input' : '.table-item-input';
+    const input = tr.querySelector(inputSelector);
+    if (!input) return false;
+    const stack = input.closest('.table-text-stack');
+    if (stack) stack.classList.add('is-editing');
+    input.focus();
+    autoResizeTextarea(input);
+    const pos = caret === 'end' ? input.value.length : Math.max(0, Math.min(caret, input.value.length));
+    input.setSelectionRange(pos, pos);
+    return true;
+  }
+
   const selector = `li[data-node-id="${CSS.escape(nodeId)}"] > .node-row`;
   const row = el.treeRoot.querySelector(selector);
   if (!row) return false;
@@ -2176,6 +2645,9 @@ function focusNodeField(nodeId, field = 'text', caret = 'end') {
 }
 
 function getRenderedNodeOrder() {
+  if (getCurrentLayout() === 'table' && el.tableBody) {
+    return Array.from(el.tableBody.querySelectorAll('tr[data-node-id]')).map((tr) => tr.dataset.nodeId);
+  }
   return Array.from(el.treeRoot.querySelectorAll('li[data-node-id]')).map((li) => li.dataset.nodeId);
 }
 
@@ -2508,6 +2980,36 @@ function getPaletteCommands() {
     },
     {
       group: 'Actions',
+      title: getCurrentLayout() === 'table' ? 'Switch to Outline layout' : 'Switch to Table layout',
+      sub: 'Toggle between nested bullets and table view',
+      run: () => toggleLayout(),
+    },
+    {
+      group: 'Actions',
+      title: 'Export as PDF',
+      sub: `Save current view as PDF (${getCurrentLayout()} layout)`,
+      run: () =>
+        exportAsPdf({
+          scope: 'current',
+          layout: 'active',
+          expandCollapsed: true,
+          includeCompleted: true,
+        }),
+    },
+    {
+      group: 'Actions',
+      title: 'Export as PDF (Table layout)',
+      sub: 'Print current view as a structured PDF table',
+      run: () =>
+        exportAsPdf({
+          scope: 'current',
+          layout: 'table',
+          expandCollapsed: true,
+          includeCompleted: true,
+        }),
+    },
+    {
+      group: 'Actions',
       title: store.state.settings.hideCompleted ? 'Show completed items' : 'Hide completed items',
       sub: 'Toggle visibility of checked bullets',
       run: () => store.updateSettings({ hideCompleted: !store.state.settings.hideCompleted }),
@@ -2526,8 +3028,8 @@ function getPaletteCommands() {
     },
     {
       group: 'Actions',
-      title: 'Import / Export (JSON, OPML, Markdown)',
-      sub: 'Backup or migrate from Workflowy',
+      title: 'Import / Export (JSON, OPML, Markdown, PDF)',
+      sub: 'Backup, export PDF, or migrate from Workflowy',
       run: () => openDialog(el.ioDialog),
     },
     {
@@ -2696,6 +3198,78 @@ for (const btn of document.querySelectorAll('[data-close-dialog]')) {
 // Import / Export Handlers
 // ==========================================================================
 
+let pdfCleanupTimer = null;
+let originalDocTitle = '';
+
+function slugifyFilename(text) {
+  return (text || 'outline')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48) || 'outline';
+}
+
+function cleanupPdfExport() {
+  if (pdfCleanupTimer) {
+    clearTimeout(pdfCleanupTimer);
+    pdfCleanupTimer = null;
+  }
+  document.body.classList.remove('is-pdf-exporting');
+  if (el.printRoot) el.printRoot.textContent = '';
+  if (originalDocTitle) {
+    document.title = originalDocTitle;
+    originalDocTitle = '';
+  }
+}
+
+function exportAsPdf({
+  scope = 'current',
+  layout = 'active',
+  expandCollapsed = true,
+  includeCompleted = true,
+} = {}) {
+  if (!el.printRoot) {
+    window.print();
+    return;
+  }
+
+  cleanupPdfExport();
+  const startNodeId = scope === 'full' ? store.state.rootId : store.state.zoomId;
+  const resolvedLayout = layout === 'active' ? getCurrentLayout() : layout === 'table' ? 'table' : 'outline';
+  const breadcrumbs = store.getBreadcrumbs(startNodeId);
+
+  const info = buildPrintDocument(el.printRoot, store.state, {
+    startNodeId,
+    breadcrumbs,
+    layout: resolvedLayout,
+    expandCollapsed,
+    includeCompleted,
+  });
+
+  if (el.ioDialog?.open) el.ioDialog.close();
+  originalDocTitle = document.title;
+  document.title = `flowtree-${slugifyFilename(info.title)}-${dateStamp()}`;
+  document.body.classList.add('is-pdf-exporting');
+
+  const onAfterPrint = () => {
+    window.removeEventListener('afterprint', onAfterPrint);
+    cleanupPdfExport();
+  };
+  window.addEventListener('afterprint', onAfterPrint);
+
+  showToast(`Opening PDF export (${resolvedLayout} layout)`);
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      window.print();
+      // Fallback cleanup in case a browser does not fire afterprint
+      pdfCleanupTimer = setTimeout(() => {
+        window.removeEventListener('afterprint', onAfterPrint);
+        cleanupPdfExport();
+      }, 60000);
+    });
+  });
+}
+
 el.exportJsonBtn.addEventListener('click', () => {
   triggerDownload(`flowtree-backup-${dateStamp()}.json`, exportJSON(store.state), 'application/json');
   showToast('Exported JSON backup');
@@ -2709,6 +3283,15 @@ el.exportOpmlBtn.addEventListener('click', () => {
 el.exportMdBtn.addEventListener('click', () => {
   triggerDownload(`flowtree-outline-${dateStamp()}.md`, exportMarkdown(store.state), 'text/markdown');
   showToast('Exported Markdown outline');
+});
+
+el.exportPdfBtn?.addEventListener('click', () => {
+  exportAsPdf({
+    scope: el.pdfScopeSelect?.value || 'current',
+    layout: el.pdfLayoutSelect?.value || 'active',
+    expandCollapsed: el.pdfExpandCheck ? el.pdfExpandCheck.checked : true,
+    includeCompleted: el.pdfCompletedCheck ? el.pdfCompletedCheck.checked : true,
+  });
 });
 
 el.importFileInput.addEventListener('change', async () => {
@@ -3255,6 +3838,15 @@ el.expandAllBtn.addEventListener('click', () => {
 });
 el.collapseAllBtn.addEventListener('click', () => {
   store.setAllCollapsedUnder(store.state.zoomId, true);
+});
+el.layoutToggleBtn?.addEventListener('click', () => toggleLayout());
+el.exportPdfTopbarBtn?.addEventListener('click', () => {
+  exportAsPdf({
+    scope: 'current',
+    layout: 'active',
+    expandCollapsed: true,
+    includeCompleted: true,
+  });
 });
 
 el.addRootItemBtn.addEventListener('click', () => {

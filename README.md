@@ -18,6 +18,7 @@ A fast, minimalist, local-first personal outliner inspired by Workflowy. Zero bu
 - **Smart Multi-Line Paste & Named Links** — paste bulleted lists to create nested FlowTree bullets automatically, paste a URL over selected text to create `[Label](url)`, and display Drive/PDF links as tidy attachment chips
 - **Recent Pages, People / `@Mentions` Sidebar & `@` Autocomplete** — quick-jump to your last 5 visited pages and get fuzzy suggestions for `@mentions`
 - **Reading Density Toggle (`Aa`)** — cycle between `Compact`, `Default`, and `Comfortable` layouts
+- **Outline & Table Layout Toggle** — switch seamlessly between classic nested bullets and a structured table view with Item, Note, Tags, Due date, Status, and inline editing
 - **Quick Capture (`⇧⌘Space` or floating `+`)** — capture fleeting thoughts straight to `Today`, `Inbox`, or the current page without losing your place
 - **Interactive Concept Graph (`Graph` / `⌘G`)** — live force-directed map of your `[[Concepts]]`, uncreated references, `Journal` notes, and `#tags` with hover highlights, search, pan/zoom, node dragging, and click-to-open
 - **Focus / Zen Mode (`⇧⌘F`)**, **Browser Back/Forward & Bookmarkable Links (`#node=id`)**, **Copy link to bullet**, **Offline Service Worker (`sw.js`)**, and **Clean Print / PDF Styling**
@@ -25,7 +26,7 @@ A fast, minimalist, local-first personal outliner inspired by Workflowy. Zero bu
 - **Quick Jump / Command Palette** (`⌘/Ctrl+K`) to jump to any bullet or run workspace commands
 - **Starred pins & live `#tags` sidebar**
 - **System / Light / Dark themes**
-- **Import & Export** — JSON (full backup), **OPML** (compatible with Workflowy, Dynalist, Logseq), and Markdown
+- **Import & Export** — JSON (full backup), **OPML** (compatible with Workflowy, Dynalist, Logseq), Markdown, and **PDF** (in either Outline or Table layout, current view or full outline)
 - **Optional GitHub Gist Sync** — sync across devices via a private GitHub Gist using your own Personal Access Token (`gist` scope), stored strictly in your browser's `localStorage`
 - **Mobile-friendly PWA** with a sticky touch toolbar for indent, outdent, move, note, complete, zoom, and delete
 

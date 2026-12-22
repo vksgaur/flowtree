@@ -48,6 +48,7 @@ export function defaultSettings() {
   return {
     theme: 'system', // 'system' | 'light' | 'dark'
     density: 'default', // 'compact' | 'default' | 'comfortable'
+    layout: 'outline', // 'outline' | 'table'
     hideCompleted: false,
     sidebarOpen: true,
     recentNodeIds: [],
@@ -227,6 +228,9 @@ export function normalizeState(raw) {
   }
 
   const settings = { ...defaultSettings(), ...(raw.settings && typeof raw.settings === 'object' ? raw.settings : {}) };
+  if (settings.layout !== 'table' && settings.layout !== 'outline') {
+    settings.layout = 'outline';
+  }
   const zoomId = typeof raw.zoomId === 'string' && nodes[raw.zoomId] ? raw.zoomId : rootId;
   const deletedNodes = pruneTombstones(raw.deletedNodes);
 
