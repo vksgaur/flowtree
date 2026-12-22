@@ -18,7 +18,7 @@ A fast, minimalist, local-first personal outliner inspired by Workflowy. Zero bu
 - **Smart Multi-Line Paste & Named Links** — paste bulleted lists to create nested FlowTree bullets automatically, paste a URL over selected text to create `[Label](url)`, and display Drive/PDF links as tidy attachment chips
 - **Recent Pages, People / `@Mentions` Sidebar & `@` Autocomplete** — quick-jump to your last 5 visited pages and get fuzzy suggestions for `@mentions`
 - **Reading Density Toggle (`Aa`)** — cycle between `Compact`, `Default`, and `Comfortable` layouts
-- **Outline & Table Layout Toggle** — switch seamlessly between classic nested bullets and a structured table view with Item, Note, Tags, Due date, Status, and inline editing
+- **Inline Tables** — paste tabular data directly from Excel, Google Sheets, Notion, CSV, or Markdown pipe tables into any bullet or note (or type `/table`) to insert a real, directly editable inline table with `+ Row`, `+ Col`, `Copy`, `Raw`, and `Delete` controls; works seamlessly with Undo/Redo, GitHub Sync, PDF export, and page sharing
 - **Quick Capture (`⇧⌘Space` or floating `+`)** — capture fleeting thoughts straight to `Today`, `Inbox`, or the current page without losing your place
 - **Interactive Concept Graph (`Graph` / `⌘G`)** — live force-directed map of your `[[Concepts]]`, uncreated references, `Journal` notes, and `#tags` with hover highlights, search, pan/zoom, node dragging, and click-to-open
 - **Focus / Zen Mode (`⇧⌘F`)**, **Browser Back/Forward & Bookmarkable Links (`#node=id`)**, **Copy link to bullet**, **Offline Service Worker (`sw.js`)**, and **Clean Print / PDF Styling**
@@ -27,7 +27,8 @@ A fast, minimalist, local-first personal outliner inspired by Workflowy. Zero bu
 - **Starred pins & live `#tags` sidebar**
 - **System / Light / Dark themes**
 - **Import & Export** — JSON (full backup), **OPML** (compatible with Workflowy, Dynalist, Logseq), Markdown, and **PDF** (in either Outline or Table layout, current view or full outline)
-- **Private Page / Subtree Sharing** — generate a read-only `#share=...` link or self-contained standalone HTML file containing **only** the selected page and its nested bullets (zero access to any other pages, settings, or sync data; recipients get Outline/Table views, search, PDF export, and optional copy-to-FlowTree)
+- **Outline & Table Layout Toggle** — switch seamlessly between classic nested bullets and a structured table view with Item, Note, Tags, Due date, Status, and inline editing
+- **Private Page / Subtree Sharing** — create an **ultra-short `#g=...` link** (via an isolated unlisted GitHub Gist, updatable & revocable), a **compact offline `#s=...` link** (no setup needed), or a self-contained standalone HTML file containing **only** the selected page and its nested bullets (zero access to any other pages, settings, or sync data; recipients get Outline/Table views, inline tables, search, PDF export, and optional copy-to-FlowTree)
 - **Optional GitHub Gist Sync** — sync across devices via a private GitHub Gist using your own Personal Access Token (`gist` scope), stored strictly in your browser's `localStorage`
 - **Mobile-friendly PWA** with a sticky touch toolbar for indent, outdent, move, note, complete, zoom, and delete
 

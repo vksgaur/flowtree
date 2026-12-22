@@ -606,11 +606,29 @@
         </div>
       </div>
 
+      <div class="share-short-box">
+        <div class="share-short-header">
+          <div>
+            <strong>Ultra-short link</strong> <span class="free-pill">~35 chars</span>
+            <div id="share-short-hint" class="muted" style="font-size: 12px; margin-top: 2px;"></div>
+          </div>
+          <div class="share-short-btns">
+            <button id="share-short-btn" class="btn btn-primary btn-sm" type="button">Create short link</button>
+            <button id="share-revoke-btn" class="btn btn-sm btn-danger-outline" type="button" hidden>Revoke</button>
+          </div>
+        </div>
+        <div id="share-short-result" class="share-url-row" style="margin-top: 8px;" hidden>
+          <input id="share-short-url-input" type="text" readonly autocomplete="off" spellcheck="false" />
+          <button id="share-short-copy-btn" class="btn btn-sm" type="button">Copy</button>
+        </div>
+        <div id="share-short-status" class="share-size-info muted" hidden></div>
+      </div>
+
       <div class="form-field" style="margin-top: 14px;">
-        <label for="share-url-input">Read-only share link</label>
+        <label for="share-url-input">Compact offline link <span class="muted">(no GitHub account needed)</span></label>
         <div class="share-url-row">
           <input id="share-url-input" type="text" readonly autocomplete="off" spellcheck="false" />
-          <button id="share-copy-btn" class="btn btn-primary" type="button">Copy link</button>
+          <button id="share-copy-btn" class="btn" type="button">Copy link</button>
         </div>
         <div id="share-size-info" class="share-size-info muted"></div>
         <div id="share-warning" class="share-warning" hidden></div>

@@ -3,6 +3,9 @@
 import { OutlineStore, buildDemoState } from './store.js';
 import {
   renderRichText,
+  renderNoteContent,
+  parseTabularText,
+  gridToMarkdownTable,
   plainPreview,
   fuzzyMatchScore,
   formatIsoDate,
@@ -32,6 +35,10 @@ import {
 import {
   buildShareUrl,
   decodeShareHash,
+  isShareHash,
+  getSavedShareGistId,
+  publishShortShareGist,
+  revokeShortShareGist,
   snapshotToStandaloneState,
   snapshotToForest,
   buildStandaloneShareHtml,
@@ -174,6 +181,13 @@ const el = {
   shareExpandCheck: document.getElementById('share-expand-check'),
   shareUrlInput: document.getElementById('share-url-input'),
   shareCopyBtn: document.getElementById('share-copy-btn'),
+  shareShortHint: document.getElementById('share-short-hint'),
+  shareShortBtn: document.getElementById('share-short-btn'),
+  shareRevokeBtn: document.getElementById('share-revoke-btn'),
+  shareShortResult: document.getElementById('share-short-result'),
+  shareShortUrlInput: document.getElementById('share-short-url-input'),
+  shareShortCopyBtn: document.getElementById('share-short-copy-btn'),
+  shareShortStatus: document.getElementById('share-short-status'),
   shareSizeInfo: document.getElementById('share-size-info'),
   shareWarning: document.getElementById('share-warning'),
   shareHtmlBtn: document.getElementById('share-html-btn'),
@@ -1004,6 +1018,7 @@ function getSlashCommands(query) {
     { id: 'tomorrow', title: 'Due tomorrow', sub: `Insert @${tomorrowIso}`, insert: `@${tomorrowIso} ` },
     { id: 'time', title: 'Current time', sub: `Insert ${timeStr}`, insert: `${timeStr} ` },
     { id: 'concept', title: 'Link concept', sub: 'Open [[wiki-link]] suggestions', insert: '[[', openWiki: true },
+    { id: 'table', title: 'Inline table', sub: 'Insert an editable 3×2 Markdown table', action: 'table' },
     { id: 'note', title: 'Add / edit note', sub: 'Open note field on this bullet', action: 'note' },
     { id: 'done', title: 'Toggle complete', sub: 'Check off this bullet', action: 'done' },
     { id: 'star', title: 'Toggle star', sub: 'Pin bullet to sidebar', action: 'star' },
@@ -1132,6 +1147,19 @@ function acceptSlashCommand(item) {
 
   if (item.action === 'note') {
     focusNodeField(nodeId, 'note', 'end');
+    return;
+  }
+  if (item.action === 'table') {
+    const template = gridToMarkdownTable([
+      ['Column 1', 'Column 2', 'Column 3'],
+      ['', '', ''],
+      ['', '', ''],
+    ]);
+    const current = store.getNode(nodeId)?.note || '';
+    const nextNote = current.trim() ? `${current.trimEnd()}\n\n${template}` : template;
+    store.updateNote(nodeId, nextNote);
+    renderAll();
+    showToast('Inserted inline table — click any cell to edit');
     return;
   }
   if (item.action === 'done') {
@@ -1471,13 +1499,14 @@ function handleMentionPickerKeydown(e) {
 // Smart Paste (URL Wrap on Selection + Multi-Line Paste-to-Outline)
 // ==========================================================================
 
-function handleSmartPaste(e, nodeId, input) {
-  const pasted = e.clipboardData?.getData('text/plain');
-  if (!pasted) return;
+function handleSmartPaste(e, nodeId, input, field = 'text') {
+  const plain = e.clipboardData?.getData('text/plain') || '';
+  const html = e.clipboardData?.getData('text/html') || '';
+  if (!plain && !html) return;
 
   const start = input.selectionStart ?? 0;
   const end = input.selectionEnd ?? 0;
-  const trimmed = pasted.trim();
+  const trimmed = plain.trim();
 
   // 1. Pasting a URL over selected text -> convert to `[selected text](url)`
   if (start !== end && /^https?:\/\/[^\s]+$/.test(trimmed)) {
@@ -1488,18 +1517,58 @@ function handleSmartPaste(e, nodeId, input) {
     input.value = nextVal;
     const caret = start + link.length;
     input.setSelectionRange(caret, caret);
-    store.updateText(nodeId, nextVal);
+    if (field === 'note') {
+      store.updateNote(nodeId, nextVal);
+    } else {
+      store.updateText(nodeId, nextVal);
+    }
     autoResizeTextarea(input);
     showToast('Wrapped selection as link');
     return;
   }
 
-  // 2. Multi-line paste -> parse into nested FlowTree bullets!
-  if (!pasted.includes('\n')) return;
-  const nonEmptyLines = pasted.replace(/\r\n/g, '\n').split('\n').filter((l) => l.trim());
+  // 2. Tabular paste (Excel, Google Sheets, Notion, HTML <table>, CSV, Markdown table) -> inline table!
+  const grid = parseTabularText(plain, html);
+  if (grid) {
+    e.preventDefault();
+    const mdTable = gridToMarkdownTable(grid);
+    const rowCount = grid.length - 1;
+    const colCount = grid[0].length;
+    const node = store.getNode(nodeId);
+    if (!node) return;
+
+    if (field === 'note') {
+      const before = input.value.slice(0, start);
+      const after = input.value.slice(end);
+      const sepBefore = before && !before.endsWith('\n') ? '\n\n' : '';
+      const sepAfter = after && !after.startsWith('\n') ? '\n\n' : '';
+      const nextNote = `${before}${sepBefore}${mdTable}${sepAfter}${after}`.trim();
+      store.updateNote(nodeId, nextNote);
+      input.value = nextNote;
+      input.blur();
+      renderTree();
+    } else {
+      const existing = node.note || '';
+      const nextNote = existing.trim() ? `${existing.trimEnd()}\n\n${mdTable}` : mdTable;
+      store.updateNote(nodeId, nextNote);
+      renderTree();
+      if (!node.text.trim()) {
+        focusNodeField(nodeId, 'text', 0);
+      }
+    }
+    showToast(`Pasted inline table (${rowCount} row${rowCount === 1 ? '' : 's'} × ${colCount} col${colCount === 1 ? '' : 's'})`);
+    return;
+  }
+
+  // Only do multi-line bullet splitting when pasting into bullet title text
+  if (field === 'note') return;
+
+  // 3. Multi-line paste -> parse into nested FlowTree bullets!
+  if (!plain.includes('\n')) return;
+  const nonEmptyLines = plain.replace(/\r\n/g, '\n').split('\n').filter((l) => l.trim());
   if (nonEmptyLines.length < 2) return;
 
-  const forest = parseMarkdown(pasted);
+  const forest = parseMarkdown(plain);
   if (!forest.length) return;
 
   e.preventDefault();
@@ -2088,7 +2157,7 @@ function buildTableRowElement(nodeId, node, depth, hasChildren, isCollapsed, sea
   const noteView = document.createElement('div');
   noteView.className = `table-note-view${node.note ? '' : ' is-placeholder'}`;
   if (node.note) {
-    renderRichText(noteView, node.note, richTextOpts(search?.query || ''));
+    renderNoteContent(noteView, node.note, { ...richTextOpts(search?.query || ''), compact: true });
   } else {
     noteView.textContent = 'Add note…';
   }
@@ -2160,7 +2229,7 @@ function buildTableRowElement(nodeId, node, depth, hasChildren, isCollapsed, sea
     if (latest) {
       noteView.className = `table-note-view${latest.note ? '' : ' is-placeholder'}`;
       if (latest.note) {
-        renderRichText(noteView, latest.note, richTextOpts(searchQuery.trim()));
+        renderNoteContent(noteView, latest.note, { ...richTextOpts(searchQuery.trim()), compact: true });
       } else {
         noteView.textContent = 'Add note…';
       }
@@ -2467,10 +2536,41 @@ function buildNodeElement(nodeId, hideCompleted, search) {
   const noteStack = document.createElement('div');
   noteStack.className = 'node-note-stack';
 
+  const renderOutlineNoteView = (rawNote, q = '') => {
+    renderNoteContent(noteView, rawNote, {
+      ...richTextOpts(q),
+      onTableChange: (nextNote) => {
+        store.updateNote(nodeId, nextNote);
+        noteInput.value = nextNote;
+        if (!nextNote.trim()) {
+          noteWrap.hidden = true;
+          noteView.textContent = '';
+        } else {
+          renderOutlineNoteView(nextNote, searchQuery.trim());
+        }
+      },
+      onEditRaw: () => {
+        noteWrap.hidden = false;
+        noteWrap.classList.add('is-editing-note');
+        noteInput.value = store.getNode(nodeId)?.note || '';
+        noteInput.focus();
+        autoResizeTextarea(noteInput);
+      },
+      onCopyTsv: async (tsv) => {
+        try {
+          await navigator.clipboard.writeText(tsv);
+          showToast('Copied table (ready to paste into Excel / Sheets)');
+        } catch {
+          showToast('Could not access clipboard', 'error');
+        }
+      },
+    });
+  };
+
   const noteView = document.createElement('div');
   noteView.className = 'node-note-view';
   if (node.note) {
-    renderRichText(noteView, node.note, richTextOpts(search?.query || ''));
+    renderOutlineNoteView(node.note, search?.query || '');
   }
 
   const noteInput = document.createElement('textarea');
@@ -2507,10 +2607,12 @@ function buildNodeElement(nodeId, hideCompleted, search) {
       if (latest && latest.note !== '') store.updateNote(nodeId, '');
       noteWrap.hidden = true;
     } else {
-      renderRichText(noteView, latest.note, richTextOpts(searchQuery.trim()));
+      renderOutlineNoteView(latest.note, searchQuery.trim());
     }
     setTimeout(updateMobileToolbar, 120);
   });
+
+  noteInput.addEventListener('paste', (e) => handleSmartPaste(e, nodeId, noteInput, 'note'));
 
   noteInput.addEventListener('input', () => {
     store.updateNote(nodeId, noteInput.value);
@@ -3379,12 +3481,53 @@ async function refreshShareLink() {
   el.shareUrlInput.value = res.url;
 
   const kb = (res.bytes / 1024).toFixed(1);
-  const modeLabel = res.hash.startsWith('#share=z.') ? 'compressed' : 'encoded';
-  el.shareSizeInfo.textContent = `Link size: ${kb} KB (${modeLabel}, stored only in #hash — never uploaded).`;
+  const modeLabel = res.hash.startsWith('#s=z') ? 'compact compressed' : 'compact';
+  el.shareSizeInfo.textContent = `Offline link size: ${res.bytes} chars (${kb} KB, ${modeLabel} in #hash — never uploaded).`;
 
   if (res.warning && el.shareWarning) {
     el.shareWarning.textContent = res.warning;
     el.shareWarning.hidden = false;
+  }
+}
+
+function updateShareShortUI() {
+  if (!el.shareShortBtn || !shareNodeId) return;
+  const hasToken = Boolean(getSavedToken());
+  const existingId = getSavedShareGistId(shareNodeId);
+
+  if (!hasToken) {
+    if (el.shareShortHint) {
+      el.shareShortHint.textContent = 'Optional: connect GitHub Sync once to create ~35-char updatable & revocable links via a separate unlisted Gist.';
+    }
+    el.shareShortBtn.textContent = 'Connect GitHub Sync';
+    if (el.shareRevokeBtn) el.shareRevokeBtn.hidden = true;
+    if (el.shareShortResult) el.shareShortResult.hidden = true;
+    if (el.shareShortStatus) el.shareShortStatus.hidden = true;
+    return;
+  }
+
+  if (existingId) {
+    const base = `${window.location.origin}${window.location.pathname}${window.location.search}`;
+    const shortUrl = `${base}#g=${existingId}`;
+    if (el.shareShortHint) {
+      el.shareShortHint.textContent = 'Hosted in its own unlisted GitHub Gist containing only this page.';
+    }
+    el.shareShortBtn.textContent = 'Update short link';
+    if (el.shareRevokeBtn) el.shareRevokeBtn.hidden = false;
+    if (el.shareShortResult) el.shareShortResult.hidden = false;
+    if (el.shareShortUrlInput) el.shareShortUrlInput.value = shortUrl;
+    if (el.shareShortStatus) {
+      el.shareShortStatus.hidden = false;
+      el.shareShortStatus.textContent = `Short link length: ${shortUrl.length} chars (your main backup Gist is separate and untouched).`;
+    }
+  } else {
+    if (el.shareShortHint) {
+      el.shareShortHint.textContent = 'Creates a separate unlisted GitHub Gist containing only this page.';
+    }
+    el.shareShortBtn.textContent = 'Create short link';
+    if (el.shareRevokeBtn) el.shareRevokeBtn.hidden = true;
+    if (el.shareShortResult) el.shareShortResult.hidden = true;
+    if (el.shareShortStatus) el.shareShortStatus.hidden = true;
   }
 }
 
@@ -3395,9 +3538,75 @@ function openShareDialog(nodeId = store.state.zoomId) {
   if (el.shareLayoutSelect) {
     el.shareLayoutSelect.value = getCurrentLayout();
   }
+  updateShareShortUI();
   openDialog(el.shareDialog);
   refreshShareLink();
 }
+
+el.shareShortBtn?.addEventListener('click', async () => {
+  const token = getSavedToken();
+  if (!token) {
+    if (el.shareDialog?.open) el.shareDialog.close();
+    openSyncDialog();
+    return;
+  }
+  if (!shareCurrentResult) await refreshShareLink();
+  const snap = shareCurrentResult?.snapshot;
+  if (!snap || !shareNodeId) return;
+
+  const existingId = getSavedShareGistId(shareNodeId);
+  el.shareShortBtn.disabled = true;
+  el.shareShortBtn.textContent = existingId ? 'Updating…' : 'Creating…';
+  try {
+    const out = await publishShortShareGist({
+      token,
+      nodeId: shareNodeId,
+      existingGistId: existingId,
+      snapshot: snap,
+    });
+    updateShareShortUI();
+    try {
+      await navigator.clipboard.writeText(out.url);
+      showToast(out.updated ? 'Updated & copied short link!' : 'Created & copied ultra-short link!');
+    } catch {
+      showToast(out.updated ? 'Updated short link!' : 'Created ultra-short link!');
+    }
+  } catch (err) {
+    updateShareShortUI();
+    showToast(err?.message || 'Could not create short link', 'error');
+  } finally {
+    el.shareShortBtn.disabled = false;
+  }
+});
+
+el.shareShortCopyBtn?.addEventListener('click', async () => {
+  const url = el.shareShortUrlInput?.value;
+  if (!url) return;
+  try {
+    await navigator.clipboard.writeText(url);
+    showToast('Copied ultra-short link');
+  } catch {
+    el.shareShortUrlInput?.select();
+    window.prompt('Copy short share link:', url);
+  }
+});
+
+el.shareRevokeBtn?.addEventListener('click', async () => {
+  const token = getSavedToken();
+  const gistId = getSavedShareGistId(shareNodeId);
+  if (!token || !gistId) return;
+  if (!window.confirm('Revoke this short link? Anyone trying to open it will no longer be able to view this page.')) return;
+  el.shareRevokeBtn.disabled = true;
+  try {
+    await revokeShortShareGist({ token, nodeId: shareNodeId, gistId });
+    updateShareShortUI();
+    showToast('Revoked short link');
+  } catch (err) {
+    showToast(err?.message || 'Could not revoke link', 'error');
+  } finally {
+    el.shareRevokeBtn.disabled = false;
+  }
+});
 
 el.shareLayoutSelect?.addEventListener('change', refreshShareLink);
 el.shareCompletedCheck?.addEventListener('change', refreshShareLink);
@@ -3503,7 +3712,7 @@ function renderShareView() {
   if (snap.root.n) {
     const noteEl = document.createElement('div');
     noteEl.className = 'share-page-note';
-    renderRichText(noteEl, snap.root.n, shareRichTextOpts(q));
+    renderNoteContent(noteEl, snap.root.n, shareRichTextOpts(q));
     header.appendChild(noteEl);
   }
 
@@ -3602,7 +3811,7 @@ function renderShareView() {
         const nt = document.createElement('div');
         nt.className = 'table-note-view';
         nt.style.cursor = 'default';
-        renderRichText(nt, item.n, shareRichTextOpts(q));
+        renderNoteContent(nt, item.n, { ...shareRichTextOpts(q), compact: true });
         tdNote.appendChild(nt);
       } else {
         const dash = document.createElement('span');
@@ -3715,7 +3924,7 @@ function renderShareView() {
       if (item.n) {
         const nt = document.createElement('div');
         nt.className = 'share-item-note';
-        renderRichText(nt, item.n, shareRichTextOpts(q));
+        renderNoteContent(nt, item.n, shareRichTextOpts(q));
         body.appendChild(nt);
       }
 
@@ -4539,7 +4748,7 @@ el.scrollContainer.addEventListener('scroll', () => {
 // Browser Back / Forward navigation for zoomed nodes and shared links
 window.addEventListener('popstate', () => {
   const hash = window.location.hash || '';
-  if (hash.startsWith('#share=')) {
+  if (isShareHash(hash)) {
     enterShareMode(hash);
     return;
   }
@@ -4589,8 +4798,8 @@ window.addEventListener('offline', () => {
 
 const initialHash = window.location.hash || '';
 
-// Strictly isolated Share View: never expose workspace, localStorage, or sync on #share=... links
-if (initialHash.startsWith('#share=')) {
+// Strictly isolated Share View: never expose workspace, localStorage, or sync on share links
+if (isShareHash(initialHash)) {
   enterShareMode(initialHash);
 } else {
   applySidebarVisibility();

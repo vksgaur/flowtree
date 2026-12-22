@@ -348,3 +348,503 @@ export function fuzzyMatchScore(rawQuery, rawCandidate) {
 
   return 0;
 }
+
+// ==========================================================================
+// Inline Tables: Detection (HTML/TSV/CSV/Markdown), Serialization & Rendering
+// ==========================================================================
+
+function escapeTableCell(cell) {
+  return String(cell ?? '')
+    .replace(/\r?\n/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/\|/g, '\\|');
+}
+
+function unescapeTableCell(cell) {
+  return String(cell ?? '').trim().replace(/\\\|/g, '|');
+}
+
+function splitMarkdownTableRow(line) {
+  let s = line.trim();
+  if (s.startsWith('|')) s = s.slice(1);
+  if (s.endsWith('|') && !s.endsWith('\\|')) s = s.slice(0, -1);
+  const cells = [];
+  let current = '';
+  for (let i = 0; i < s.length; i += 1) {
+    if (s[i] === '\\' && s[i + 1] === '|') {
+      current += '\\|';
+      i += 1;
+    } else if (s[i] === '|') {
+      cells.push(unescapeTableCell(current));
+      current = '';
+    } else {
+      current += s[i];
+    }
+  }
+  cells.push(unescapeTableCell(current));
+  return cells;
+}
+
+function isTableSeparatorLine(line) {
+  const trimmed = (line || '').trim();
+  if (!trimmed || !trimmed.includes('-')) return false;
+  const cells = splitMarkdownTableRow(trimmed);
+  if (cells.length === 0) return false;
+  return cells.every((c) => /^:?-{2,}:?$/.test(c.trim()));
+}
+
+function parseCsvLine(line) {
+  const cells = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (inQuotes) {
+      if (ch === '"' && line[i + 1] === '"') {
+        cur += '"';
+        i += 1;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        cur += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      cells.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  if (inQuotes) return null;
+  cells.push(cur.trim());
+  return cells;
+}
+
+function normalizeGrid(rawRows) {
+  const cleaned = rawRows
+    .map((r) => (Array.isArray(r) ? r.map((c) => String(c ?? '').replace(/\r?\n/g, ' ').replace(/\s+/g, ' ').trim()) : []))
+    .filter((r) => r.length > 0 && r.some((c) => c !== ''));
+  if (cleaned.length < 2) return null;
+  const colCount = Math.max(...cleaned.map((r) => r.length));
+  if (colCount < 2) return null;
+  return cleaned.map((r) => {
+    const padded = r.slice(0, colCount);
+    while (padded.length < colCount) padded.push('');
+    return padded;
+  });
+}
+
+/**
+ * Detects tabular clipboard data (HTML <table>, TSV, Markdown pipe table, or CSV)
+ * and returns a normalized 2D array of strings (first row = header), or null.
+ */
+export function parseTabularText(plainText = '', htmlText = '') {
+  // 1. HTML <table> (Excel, Google Sheets, Word, Notion, web tables)
+  if (htmlText && /<table[\s>]/i.test(htmlText) && typeof DOMParser !== 'undefined') {
+    try {
+      const doc = new DOMParser().parseFromString(htmlText, 'text/html');
+      const table = doc.querySelector('table');
+      if (table) {
+        const rows = [];
+        for (const tr of table.querySelectorAll('tr')) {
+          const cells = Array.from(tr.children)
+            .filter((el) => el.tagName === 'TD' || el.tagName === 'TH')
+            .map((el) => el.textContent || '');
+          if (cells.length) rows.push(cells);
+        }
+        const grid = normalizeGrid(rows);
+        if (grid) return grid;
+      }
+    } catch {
+      // fall through to plain-text detectors
+    }
+  }
+
+  if (!plainText || !plainText.includes('\n')) return null;
+  const lines = plainText
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .split('\n')
+    .filter((l) => l.trim() !== '');
+  if (lines.length < 2) return null;
+
+  // 2. Markdown pipe table (`| a | b |` with separator row)
+  if (lines[0].includes('|') && isTableSeparatorLine(lines[1])) {
+    const header = splitMarkdownTableRow(lines[0]);
+    const body = [];
+    for (let i = 2; i < lines.length; i += 1) {
+      if (!lines[i].includes('|')) break;
+      body.push(splitMarkdownTableRow(lines[i]));
+    }
+    if (header.length >= 2) {
+      const paddedBody = body.map((r) => {
+        const out = r.slice(0, header.length);
+        while (out.length < header.length) out.push('');
+        return out;
+      });
+      return [header, ...paddedBody];
+    }
+  }
+
+  // 3. TSV (Tab-Separated Values from Excel / Google Sheets / terminal)
+  if (lines.every((l) => l.includes('\t'))) {
+    const tsvRows = lines.map((l) => l.split('\t'));
+    const grid = normalizeGrid(tsvRows);
+    if (grid) return grid;
+  }
+
+  // 4. CSV (strict check so normal multi-line prose with commas doesn't misfire)
+  if (lines.length >= 2 && lines.every((l) => l.includes(','))) {
+    const csvRows = lines.map(parseCsvLine);
+    if (csvRows.every((r) => Array.isArray(r) && r.length >= 2)) {
+      const firstLen = csvRows[0].length;
+      const consistent = csvRows.every((r) => r.length === firstLen);
+      const shortCells = csvRows.every((r) => r.every((c) => c.length <= 80));
+      if (consistent && shortCells) {
+        return csvRows;
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Converts a 2D array (first row = headers) into a clean GFM Markdown pipe table.
+ */
+export function gridToMarkdownTable(grid) {
+  if (!Array.isArray(grid) || grid.length === 0) return '';
+  const colCount = Math.max(...grid.map((r) => (Array.isArray(r) ? r.length : 0)));
+  if (colCount < 1) return '';
+  const formatRow = (row) => {
+    const cells = [];
+    for (let c = 0; c < colCount; c += 1) {
+      cells.push(escapeTableCell(row?.[c] ?? ''));
+    }
+    return `| ${cells.join(' | ')} |`;
+  };
+  const header = formatRow(grid[0]);
+  const sep = `| ${Array(colCount).fill('---').join(' | ')} |`;
+  const body = grid.slice(1).map(formatRow);
+  return [header, sep, ...body].join('\n');
+}
+
+/**
+ * Converts a 2D array to tab-separated text (pastes cleanly into Excel / Sheets).
+ */
+export function gridToTsv(grid) {
+  return (grid || [])
+    .map((row) => (row || []).map((c) => String(c ?? '').replace(/[\t\r\n]+/g, ' ')).join('\t'))
+    .join('\n');
+}
+
+/**
+ * Parses a note string into alternating text blocks and Markdown table blocks.
+ */
+export function parseNoteBlocks(rawText) {
+  if (!rawText) return [];
+  const lines = String(rawText).replace(/\r\n/g, '\n').split('\n');
+  const blocks = [];
+  let textBuf = [];
+
+  const flushText = () => {
+    if (!textBuf.length) return;
+    const joined = textBuf.join('\n');
+    if (joined.trim() !== '') {
+      blocks.push({ type: 'text', text: joined });
+    }
+    textBuf = [];
+  };
+
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    const next = lines[i + 1];
+    if (line.includes('|') && next !== undefined && isTableSeparatorLine(next)) {
+      const headers = splitMarkdownTableRow(line);
+      if (headers.length >= 2) {
+        flushText();
+        const startLine = i;
+        const rows = [];
+        i += 2;
+        while (i < lines.length && lines[i].includes('|') && lines[i].trim() !== '') {
+          const r = splitMarkdownTableRow(lines[i]);
+          while (r.length < headers.length) r.push('');
+          rows.push(r.slice(0, headers.length));
+          i += 1;
+        }
+        blocks.push({
+          type: 'table',
+          headers,
+          rows,
+          startLine,
+          endLine: i, // exclusive
+        });
+        continue;
+      }
+    }
+    textBuf.push(line);
+    i += 1;
+  }
+
+  flushText();
+  return blocks;
+}
+
+/**
+ * Replaces a parsed table block inside `rawText` with a new Markdown table string
+ * (or deletes it when `replacement` is empty).
+ */
+export function replaceTableBlock(rawText, block, replacement) {
+  const lines = String(rawText || '').replace(/\r\n/g, '\n').split('\n');
+  const before = lines.slice(0, block.startLine);
+  const after = lines.slice(block.endLine);
+  const nextLines = replacement ? [...before, ...replacement.split('\n'), ...after] : [...before, ...after];
+  // Trim extra blank lines introduced by deletion
+  return nextLines.join('\n').replace(/\n{3,}/g, '\n\n').replace(/^\n+|\n+$/g, '');
+}
+
+export function noteHasTable(rawText) {
+  return Boolean(rawText && rawText.includes('|') && rawText.includes('---') && parseNoteBlocks(rawText).some((b) => b.type === 'table'));
+}
+
+/**
+ * Safely renders a note containing plain/rich text and/or inline Markdown tables.
+ * If `onTableChange` is provided, tables are directly editable (cell editing, +Row, +Col, Copy TSV, Edit raw, Delete).
+ */
+export function renderNoteContent(
+  container,
+  rawText,
+  {
+    query = '',
+    onTagClick = null,
+    onWikiClick = null,
+    wikiExists = null,
+    onTableChange = null,
+    onEditRaw = null,
+    onCopyTsv = null,
+    compact = false,
+  } = {}
+) {
+  container.textContent = '';
+  if (!rawText) return;
+
+  const blocks = parseNoteBlocks(rawText);
+  if (!blocks.length) return;
+
+  const hasTable = blocks.some((b) => b.type === 'table');
+  if (!hasTable) {
+    renderRichText(container, rawText, { query, onTagClick, onWikiClick, wikiExists });
+    return;
+  }
+
+  const richOpts = { query, onTagClick, onWikiClick, wikiExists };
+
+  for (const block of blocks) {
+    if (block.type === 'text') {
+      const p = document.createElement('div');
+      p.className = 'note-text-block';
+      renderRichText(p, block.text, richOpts);
+      container.appendChild(p);
+      continue;
+    }
+
+    const wrap = document.createElement('div');
+    wrap.className = `inline-table-wrap${compact ? ' is-compact' : ''}`;
+    wrap.addEventListener('click', (e) => e.stopPropagation());
+
+    const commitGrid = (nextHeaders, nextRows) => {
+      if (!onTableChange) return;
+      const md = gridToMarkdownTable([nextHeaders, ...nextRows]);
+      onTableChange(replaceTableBlock(rawText, block, md));
+    };
+
+    const scroll = document.createElement('div');
+    scroll.className = 'inline-table-scroll';
+    const table = document.createElement('table');
+    table.className = 'inline-table';
+
+    const thead = document.createElement('thead');
+    const htr = document.createElement('tr');
+    block.headers.forEach((cellText, colIdx) => {
+      const th = document.createElement('th');
+      th.scope = 'col';
+      if (onTableChange && !compact) {
+        th.className = 'is-editable';
+        th.title = 'Click to edit header';
+        renderRichText(th, cellText || '', richOpts);
+        th.addEventListener('click', (e) => {
+          e.stopPropagation();
+          startInlineCellEdit(th, cellText, (nextVal) => {
+            if (nextVal === cellText) return;
+            const nh = [...block.headers];
+            nh[colIdx] = nextVal;
+            commitGrid(nh, block.rows);
+          });
+        });
+      } else {
+        renderRichText(th, cellText || '', richOpts);
+      }
+      htr.appendChild(th);
+    });
+    thead.appendChild(htr);
+    table.appendChild(thead);
+
+    const tbody = document.createElement('tbody');
+    block.rows.forEach((row, rowIdx) => {
+      const tr = document.createElement('tr');
+      row.forEach((cellText, colIdx) => {
+        const td = document.createElement('td');
+        if (onTableChange && !compact) {
+          td.className = 'is-editable';
+          td.title = 'Click to edit cell';
+          renderRichText(td, cellText || '', richOpts);
+          td.addEventListener('click', (e) => {
+            if (e.target.closest('a, .inline-tag, .inline-mention, .inline-wikilink')) return;
+            e.stopPropagation();
+            startInlineCellEdit(td, cellText, (nextVal) => {
+              if (nextVal === cellText) return;
+              const nr = block.rows.map((r) => [...r]);
+              nr[rowIdx][colIdx] = nextVal;
+              commitGrid(block.headers, nr);
+            });
+          });
+        } else {
+          renderRichText(td, cellText || '', richOpts);
+        }
+        tr.appendChild(td);
+      });
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    scroll.appendChild(table);
+    wrap.appendChild(scroll);
+
+    if (!compact) {
+      const bar = document.createElement('div');
+      bar.className = 'inline-table-toolbar';
+
+      const info = document.createElement('span');
+      info.className = 'inline-table-meta';
+      info.textContent = `${block.rows.length} row${block.rows.length === 1 ? '' : 's'} × ${block.headers.length} col${block.headers.length === 1 ? '' : 's'}`;
+      bar.appendChild(info);
+
+      const btns = document.createElement('div');
+      btns.className = 'inline-table-actions';
+
+      const mkBtn = (label, title, onClick, extraCls = '') => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = `inline-table-btn${extraCls ? ` ${extraCls}` : ''}`;
+        b.textContent = label;
+        b.title = title;
+        b.addEventListener('click', (e) => {
+          e.stopPropagation();
+          onClick();
+        });
+        return b;
+      };
+
+      if (onTableChange) {
+        btns.appendChild(
+          mkBtn('+ Row', 'Add a row', () => {
+            const nr = [...block.rows.map((r) => [...r]), Array(block.headers.length).fill('')];
+            commitGrid(block.headers, nr);
+          })
+        );
+        btns.appendChild(
+          mkBtn('+ Col', 'Add a column', () => {
+            const nh = [...block.headers, `Column ${block.headers.length + 1}`];
+            const nr = block.rows.map((r) => [...r, '']);
+            commitGrid(nh, nr);
+          })
+        );
+      }
+      if (onCopyTsv) {
+        btns.appendChild(
+          mkBtn('Copy', 'Copy table (pastes into Excel / Google Sheets)', () => {
+            onCopyTsv(gridToTsv([block.headers, ...block.rows]));
+          })
+        );
+      }
+      if (onEditRaw) {
+        btns.appendChild(mkBtn('Raw', 'Edit raw Markdown note', () => onEditRaw()));
+      }
+      if (onTableChange) {
+        btns.appendChild(
+          mkBtn('Delete', 'Delete this table (⌘Z to undo)', () => {
+            onTableChange(replaceTableBlock(rawText, block, ''));
+          }, 'is-danger')
+        );
+      }
+
+      bar.appendChild(btns);
+      wrap.appendChild(bar);
+    }
+
+    container.appendChild(wrap);
+  }
+}
+
+function startInlineCellEdit(cell, initialValue, onCommit) {
+  if (cell.querySelector('.inline-cell-input')) return;
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.className = 'inline-cell-input';
+  input.value = initialValue || '';
+  cell.textContent = '';
+  cell.appendChild(input);
+  cell.classList.add('is-cell-editing');
+  input.focus();
+  input.select();
+
+  let done = false;
+  const finish = (save) => {
+    if (done) return;
+    done = true;
+    cell.classList.remove('is-cell-editing');
+    const nextVal = input.value;
+    if (save && nextVal !== initialValue) {
+      onCommit(nextVal);
+    } else {
+      renderRichText(cell, initialValue || '');
+    }
+  };
+
+  input.addEventListener('blur', () => finish(true));
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      finish(true);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      finish(false);
+    } else if (e.key === 'Tab') {
+      const table = cell.closest('table');
+      if (!table) return;
+      const noteRoot = cell.closest('.node-note-view') || document;
+      const tableIdx = Array.from(noteRoot.querySelectorAll('table.inline-table')).indexOf(table);
+      const editables = Array.from(table.querySelectorAll('th.is-editable, td.is-editable'));
+      const idx = editables.indexOf(cell);
+      const nextIdx = e.shiftKey ? idx - 1 : idx + 1;
+      const next = editables[nextIdx];
+      if (next) {
+        e.preventDefault();
+        finish(true);
+        requestAnimationFrame(() => {
+          if (next.isConnected) {
+            next.click();
+          } else {
+            const tablesNow = noteRoot.querySelectorAll('table.inline-table');
+            const targetTable = tablesNow[tableIdx];
+            const cellsNow = targetTable?.querySelectorAll('th.is-editable, td.is-editable');
+            if (cellsNow?.[nextIdx]) cellsNow[nextIdx].click();
+          }
+        });
+      }
+    }
+  });
+}

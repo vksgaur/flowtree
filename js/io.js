@@ -1,6 +1,6 @@
 // FlowTree — Import / Export for JSON, OPML (Workflowy-compatible), Markdown, and PDF
 
-import { renderRichText, plainPreview, extractDates, describeDueDate } from './parser.js';
+import { renderRichText, renderNoteContent, plainPreview, extractDates, describeDueDate } from './parser.js';
 
 function escapeXml(str) {
   return String(str || '')
@@ -184,7 +184,7 @@ export function buildPrintDocument(
   if (startNode.note) {
     const noteEl = document.createElement('div');
     noteEl.className = 'print-root-note';
-    renderRichText(noteEl, startNode.note);
+    renderNoteContent(noteEl, startNode.note, { compact: true });
     header.appendChild(noteEl);
   }
 
@@ -284,7 +284,7 @@ export function buildPrintDocument(
       // Note cell
       const tdNote = document.createElement('td');
       tdNote.className = 'print-col-note';
-      if (node.note) renderRichText(tdNote, node.note);
+      if (node.note) renderNoteContent(tdNote, node.note, { compact: true });
 
       // Tags cell
       const tdTags = document.createElement('td');
@@ -368,7 +368,7 @@ export function buildPrintDocument(
         if (node.note) {
           const noteEl = document.createElement('div');
           noteEl.className = 'print-outline-note';
-          renderRichText(noteEl, node.note);
+          renderNoteContent(noteEl, node.note, { compact: true });
           body.appendChild(noteEl);
         }
 

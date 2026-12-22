@@ -5,6 +5,11 @@
 import { plainPreview } from './parser.js';
 
 const SHARE_PREFIX = '#share=';
+const SHORT_PREFIX = '#s=';
+const GIST_SHARE_PREFIX = '#g=';
+const SHARE_GIST_FILENAME = 'flowtree-share.json';
+const SHARE_GISTS_MAP_KEY = 'flowtree.shareGists.v1';
+const API_BASE = 'https://api.github.com';
 const SHARE_VERSION = 1;
 
 function bytesToBase64Url(bytes) {
@@ -106,22 +111,207 @@ export function extractSubtreeSnapshot(
 }
 
 /**
- * Encodes a snapshot into a `#share=...` URL hash fragment.
- * Uses deflate-raw compression when supported, falling back to plain base64url JSON.
+ * Packs a snapshot into a compact array-tuple representation to dramatically shorten `#s=` URLs.
+ * Format: [version, at, isTable(0|1), rootTuple]
+ * Node tuple: [text, note, flags, hl, kids] (trailing defaults trimmed).
+ * flags: 1=completed, 2=starred, 4=collapsed
+ */
+function packCompactSnapshot(snapshot) {
+  const packNode = (n) => {
+    const flags = (n.c ? 1 : 0) | (n.s ? 2 : 0) | (n.x ? 4 : 0);
+    const kids = Array.isArray(n.k) && n.k.length ? n.k.map(packNode) : null;
+    const arr = [n.t || '', n.n || '', flags, n.h || '', kids];
+    while (arr.length > 1) {
+      const last = arr[arr.length - 1];
+      if (last === '' || last === 0 || last === null) arr.pop();
+      else break;
+    }
+    return arr;
+  };
+  return [snapshot.v || SHARE_VERSION, Math.round((snapshot.at || Date.now()) / 1000), snapshot.l === 'table' ? 1 : 0, packNode(snapshot.root)];
+}
+
+function unpackCompactSnapshot(arr) {
+  if (!Array.isArray(arr) || arr.length < 4 || !Array.isArray(arr[3])) return null;
+  const unpackNode = (t) => {
+    if (!Array.isArray(t) || typeof t[0] !== 'string') return null;
+    const node = { t: t[0] };
+    if (typeof t[1] === 'string' && t[1]) node.n = t[1];
+    const flags = typeof t[2] === 'number' ? t[2] : 0;
+    if (flags & 1) node.c = 1;
+    if (flags & 2) node.s = 1;
+    if (flags & 4) node.x = 1;
+    if (typeof t[3] === 'string' && t[3]) node.h = t[3];
+    if (Array.isArray(t[4]) && t[4].length) {
+      const kids = t[4].map(unpackNode).filter(Boolean);
+      if (kids.length) node.k = kids;
+    }
+    return node;
+  };
+  const root = unpackNode(arr[3]);
+  if (!root) return null;
+  return {
+    v: typeof arr[0] === 'number' ? arr[0] : SHARE_VERSION,
+    at: typeof arr[1] === 'number' ? arr[1] * 1000 : Date.now(),
+    l: arr[2] === 1 ? 'table' : 'outline',
+    root,
+  };
+}
+
+/**
+ * Encodes a snapshot into a short `#s=...` URL hash fragment.
+ * Uses compact tuple packing + deflate-raw compression when supported.
  */
 export async function encodeSharePayload(snapshot) {
-  const json = JSON.stringify(snapshot);
-  const compressed = await compressDeflateRaw(json);
-  if (compressed && compressed.length < new TextEncoder().encode(json).length) {
-    return `${SHARE_PREFIX}z.${bytesToBase64Url(compressed)}`;
+  const packedJson = JSON.stringify(packCompactSnapshot(snapshot));
+  const compressed = await compressDeflateRaw(packedJson);
+  const rawBytes = new TextEncoder().encode(packedJson);
+  if (compressed && compressed.length < rawBytes.length) {
+    return `${SHORT_PREFIX}z${bytesToBase64Url(compressed)}`;
   }
-  const rawBytes = new TextEncoder().encode(json);
-  return `${SHARE_PREFIX}j.${bytesToBase64Url(rawBytes)}`;
+  return `${SHORT_PREFIX}j${bytesToBase64Url(rawBytes)}`;
+}
+
+/**
+ * Checks if a URL hash is any supported FlowTree share link (`#g=`, `#s=`, or legacy `#share=`).
+ */
+export function isShareHash(hash = window.location.hash) {
+  return Boolean(
+    hash &&
+      (hash.startsWith(GIST_SHARE_PREFIX) ||
+        hash.startsWith(SHORT_PREFIX) ||
+        hash.startsWith(SHARE_PREFIX))
+  );
+}
+
+/**
+ * Local-only mapping of `nodeId -> secret share Gist ID` so re-sharing updates the same short link.
+ */
+export function getSavedShareGistId(nodeId) {
+  try {
+    const map = JSON.parse(localStorage.getItem(SHARE_GISTS_MAP_KEY) || '{}');
+    return typeof map?.[nodeId] === 'string' ? map[nodeId] : '';
+  } catch {
+    return '';
+  }
+}
+
+function setSavedShareGistId(nodeId, gistId) {
+  try {
+    const map = JSON.parse(localStorage.getItem(SHARE_GISTS_MAP_KEY) || '{}');
+    if (gistId) map[nodeId] = gistId;
+    else delete map[nodeId];
+    localStorage.setItem(SHARE_GISTS_MAP_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+/**
+ * Creates or updates a dedicated secret (unlisted) GitHub Gist containing ONLY this subtree.
+ * Produces an ultra-short `#g=<gistId>` URL (~35 chars after domain).
+ */
+export async function publishShortShareGist({ token, nodeId, existingGistId = '', snapshot }) {
+  if (!token) throw new Error('Connect GitHub Sync first to create ultra-short Gist links.');
+  const content = JSON.stringify(snapshot);
+  const headers = {
+    Authorization: `Bearer ${token.trim()}`,
+    Accept: 'application/vnd.github+json',
+    'Content-Type': 'application/json',
+    'X-GitHub-Api-Version': '2022-11-28',
+  };
+
+  if (existingGistId) {
+    const res = await fetch(`${API_BASE}/gists/${encodeURIComponent(existingGistId)}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({
+        files: { [SHARE_GIST_FILENAME]: { content } },
+      }),
+    });
+    if (res.ok) {
+      const base = `${window.location.origin}${window.location.pathname}${window.location.search}`;
+      return { gistId: existingGistId, url: `${base}${GIST_SHARE_PREFIX}${existingGistId}`, updated: true };
+    }
+    if (res.status !== 404) {
+      throw new Error(`GitHub returned ${res.status} while updating short link.`);
+    }
+    // Deleted externally — fall through to create fresh
+  }
+
+  const title = plainPreview(snapshot?.root?.t) || 'Shared Note';
+  const res = await fetch(`${API_BASE}/gists`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      description: `FlowTree Shared Page: ${title}`,
+      public: false,
+      files: { [SHARE_GIST_FILENAME]: { content } },
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(`GitHub returned ${res.status} while creating short link. Check your token has gist scope.`);
+  }
+  const created = await res.json();
+  setSavedShareGistId(nodeId, created.id);
+  const base = `${window.location.origin}${window.location.pathname}${window.location.search}`;
+  return { gistId: created.id, url: `${base}${GIST_SHARE_PREFIX}${created.id}`, updated: false };
+}
+
+/**
+ * Deletes a previously created unlisted share Gist (revokes the short link).
+ */
+export async function revokeShortShareGist({ token, nodeId, gistId }) {
+  if (!token || !gistId) return false;
+  const res = await fetch(`${API_BASE}/gists/${encodeURIComponent(gistId)}`, {
+    method: 'DELETE',
+    headers: {
+      Authorization: `Bearer ${token.trim()}`,
+      Accept: 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+    },
+  });
+  if (res.ok || res.status === 404) {
+    setSavedShareGistId(nodeId, '');
+    return true;
+  }
+  throw new Error(`Could not revoke short link (GitHub ${res.status}).`);
+}
+
+async function fetchShareGist(gistId) {
+  const res = await fetch(`${API_BASE}/gists/${encodeURIComponent(gistId)}`, {
+    headers: { Accept: 'application/vnd.github+json' },
+  });
+  if (res.status === 404) {
+    return { error: 'This short share link was deleted or does not exist.' };
+  }
+  if (!res.ok) {
+    return { error: `Could not load shared page (HTTP ${res.status}).` };
+  }
+  const data = await res.json();
+  const file = data?.files?.[SHARE_GIST_FILENAME];
+  if (!file) return { error: 'This Gist does not contain a FlowTree shared page.' };
+  let raw = file.content;
+  if (file.truncated && file.raw_url) {
+    const rawRes = await fetch(file.raw_url);
+    if (!rawRes.ok) return { error: 'Could not download full shared page.' };
+    raw = await rawRes.text();
+  }
+  const parsed = JSON.parse(raw);
+  if (Array.isArray(parsed)) {
+    const unpacked = unpackCompactSnapshot(parsed);
+    if (!unpacked) return { error: 'Invalid shared page data.' };
+    return { snapshot: unpacked };
+  }
+  if (!parsed || typeof parsed !== 'object' || !parsed.root || typeof parsed.root.t !== 'string') {
+    return { error: 'Invalid shared page data.' };
+  }
+  return { snapshot: parsed };
 }
 
 /**
  * Builds a complete share URL pointing to the current FlowTree origin & path
- * with ONLY the selected subtree inside the `#share=...` fragment.
+ * with ONLY the selected subtree inside the compact `#s=...` fragment.
  */
 export async function buildShareUrl(state, nodeId, options = {}) {
   const extracted = extractSubtreeSnapshot(state, nodeId, options);
@@ -132,9 +322,9 @@ export async function buildShareUrl(state, nodeId, options = {}) {
   const bytes = url.length;
   let warning = '';
   if (bytes > 24000) {
-    warning = 'This link is very large and may be clipped by messaging apps. Use “Download HTML file” below for large pages.';
-  } else if (bytes > 8000) {
-    warning = 'This link is fairly long. For email or chat apps that shorten URLs, “Download HTML file” is also available below.';
+    warning = 'This offline link is very large. Use “Short link” above (GitHub Gist) or “Download HTML file” below.';
+  } else if (bytes > 2500) {
+    warning = 'Tip: For a super short URL (~35 chars), click “Create short link” above (uses a separate unlisted GitHub Gist).';
   }
   return {
     url,
@@ -148,17 +338,48 @@ export async function buildShareUrl(state, nodeId, options = {}) {
 }
 
 /**
- * Validates and decodes a `#share=...` hash fragment.
+ * Validates and decodes any supported share hash (`#g=`, `#s=`, or legacy `#share=`).
  * Returns `null` if hash is not a share link, or `{ snapshot }` / `{ error }`.
  */
 export async function decodeShareHash(hash = window.location.hash) {
-  if (!hash || !hash.startsWith(SHARE_PREFIX)) return null;
-  const payload = hash.slice(SHARE_PREFIX.length);
-  if (!payload || payload.length < 3) {
-    return { error: 'This share link appears to be incomplete or corrupted.' };
-  }
+  if (!isShareHash(hash)) return null;
 
   try {
+    // Ultra-short unlisted GitHub Gist link (`#g=<gistId>`)
+    if (hash.startsWith(GIST_SHARE_PREFIX)) {
+      const gistId = hash.slice(GIST_SHARE_PREFIX.length).trim();
+      if (!/^[a-fA-F0-9]{20,40}$/.test(gistId)) {
+        return { error: 'Invalid short share link ID.' };
+      }
+      return await fetchShareGist(gistId);
+    }
+
+    // Compact tuple format (`#s=z<b64>` or `#s=j<b64>`)
+    if (hash.startsWith(SHORT_PREFIX)) {
+      const payload = hash.slice(SHORT_PREFIX.length);
+      if (!payload || payload.length < 2) {
+        return { error: 'This share link appears incomplete or corrupted.' };
+      }
+      let json = '';
+      if (payload.startsWith('z')) {
+        json = await decompressDeflateRaw(base64UrlToBytes(payload.slice(1)));
+      } else if (payload.startsWith('j')) {
+        json = new TextDecoder().decode(base64UrlToBytes(payload.slice(1)));
+      } else {
+        return { error: 'Unsupported short share link format.' };
+      }
+      const parsed = JSON.parse(json);
+      const snapshot = unpackCompactSnapshot(parsed);
+      if (!snapshot) return { error: 'Invalid shared page data.' };
+      return { snapshot };
+    }
+
+    // Legacy `#share=z.<b64>` / `#share=j.<b64>` format (full backwards compatibility)
+    const payload = hash.slice(SHARE_PREFIX.length);
+    if (!payload || payload.length < 3) {
+      return { error: 'This share link appears to be incomplete or corrupted.' };
+    }
+
     let json = '';
     if (payload.startsWith('z.')) {
       const bytes = base64UrlToBytes(payload.slice(2));
@@ -413,6 +634,56 @@ export function buildStandaloneShareHtml(snapshot) {
     }
     if (last < raw.length) appendText(el, raw.slice(last));
   }
+  function splitMdRow(line) {
+    let s = line.trim();
+    if (s.startsWith('|')) s = s.slice(1);
+    if (s.endsWith('|') && !s.endsWith('\\\\|')) s = s.slice(0, -1);
+    const out = []; let cur = '';
+    for (let i = 0; i < s.length; i++) {
+      if (s[i] === '\\\\' && s[i + 1] === '|') { cur += '|'; i++; }
+      else if (s[i] === '|') { out.push(cur.trim()); cur = ''; }
+      else { cur += s[i]; }
+    }
+    out.push(cur.trim()); return out;
+  }
+  function isSepLine(line) {
+    if (!line || !line.includes('-')) return false;
+    const cs = splitMdRow(line);
+    return cs.length > 0 && cs.every(c => /^:?-{2,}:?$/.test(c));
+  }
+  function renderNote(el, raw) {
+    el.textContent = ''; if (!raw) return;
+    const lines = String(raw).replace(/\\r\\n/g, '\\n').split('\\n');
+    let buf = [], i = 0, hasTbl = false;
+    const flush = () => {
+      if (!buf.length) return;
+      const t = buf.join('\\n'); buf = [];
+      if (t.trim()) { const d = document.createElement('div'); renderRich(d, t); el.appendChild(d); }
+    };
+    while (i < lines.length) {
+      if (lines[i].includes('|') && lines[i + 1] && isSepLine(lines[i + 1])) {
+        const hdr = splitMdRow(lines[i]);
+        if (hdr.length >= 2) {
+          hasTbl = true; flush(); i += 2;
+          const bRows = [];
+          while (i < lines.length && lines[i].includes('|') && lines[i].trim()) {
+            const r = splitMdRow(lines[i]); while (r.length < hdr.length) r.push(''); bRows.push(r.slice(0, hdr.length)); i++;
+          }
+          const tw = document.createElement('div'); tw.className = 'twrap'; tw.style.margin = '6px 0';
+          const tbl = document.createElement('table'); tbl.style.minWidth = '0';
+          const thd = document.createElement('thead'); const htr = document.createElement('tr');
+          hdr.forEach(c => { const th = document.createElement('th'); renderRich(th, c); htr.appendChild(th); });
+          thd.appendChild(htr); tbl.appendChild(thd);
+          const tb = document.createElement('tbody');
+          bRows.forEach(r => { const tr = document.createElement('tr'); r.forEach(c => { const td = document.createElement('td'); renderRich(td, c); tr.appendChild(td); }); tb.appendChild(tr); });
+          tbl.appendChild(tb); tw.appendChild(tbl); el.appendChild(tw); continue;
+        }
+      }
+      buf.push(lines[i]); i++;
+    }
+    if (!hasTbl) { renderRich(el, raw); return; }
+    flush();
+  }
   function matchesTree(item, q) {
     if (!q) return true;
     const hit = ((item.t || '') + ' ' + (item.n || '')).toLowerCase().includes(q);
@@ -437,7 +708,7 @@ export function buildStandaloneShareHtml(snapshot) {
     main.textContent = '';
     const q = query.trim().toLowerCase();
     const h1 = document.createElement('h1'); renderRich(h1, snap.root.t || 'Shared Note'); main.appendChild(h1);
-    if (snap.root.n) { const rn = document.createElement('div'); rn.className = 'root-note'; renderRich(rn, snap.root.n); main.appendChild(rn); }
+    if (snap.root.n) { const rn = document.createElement('div'); rn.className = 'root-note'; renderNote(rn, snap.root.n); main.appendChild(rn); }
     const rows = []; let done = 0;
     function collect(kids, depth, path) {
       (kids || []).forEach((it, idx) => {
@@ -474,7 +745,7 @@ export function buildStandaloneShareHtml(snapshot) {
         if (hasKids) dot.onclick = () => { collapsed.has(id) ? collapsed.delete(id) : collapsed.add(id); render(); };
         const txt = document.createElement('span'); txt.className = 'txt'; renderRich(txt, it.t || 'Untitled');
         rowDiv.append(dot, txt); td1.appendChild(rowDiv);
-        const td2 = document.createElement('td'); td2.className = 'note'; if (it.n) renderRich(td2, it.n);
+        const td2 = document.createElement('td'); td2.className = 'note'; if (it.n) renderNote(td2, it.n);
         const td3 = document.createElement('td'); getTags(it).forEach(t => { const sp = document.createElement('span'); sp.className = 'tag'; sp.textContent = t; td3.appendChild(sp); });
         const td4 = document.createElement('td'); getDates(it).forEach(d => { const sp = document.createElement('span'); sp.className = 'pill upcoming'; sp.textContent = d; td4.appendChild(sp); });
         const td5 = document.createElement('td'); const st = document.createElement('span'); st.className = 'pill ' + (it.c ? 'ok' : 'open'); st.textContent = it.c ? '✓ Done' : 'Open'; td5.appendChild(st);
@@ -494,7 +765,7 @@ export function buildStandaloneShareHtml(snapshot) {
           if (hasKids) dot.onclick = () => { collapsed.has(id) ? collapsed.delete(id) : collapsed.add(id); render(); };
           const body = document.createElement('div'); body.className = 'body';
           const txt = document.createElement('div'); txt.className = 'txt'; renderRich(txt, it.t || 'Untitled'); body.appendChild(txt);
-          if (it.n) { const nt = document.createElement('div'); nt.className = 'note'; renderRich(nt, it.n); body.appendChild(nt); }
+          if (it.n) { const nt = document.createElement('div'); nt.className = 'note'; renderNote(nt, it.n); body.appendChild(nt); }
           row.append(dot, body); li.appendChild(row);
           if (hasKids && !isCol) li.appendChild(buildUl(it.k, id));
           ul.appendChild(li);
