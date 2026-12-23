@@ -4342,6 +4342,21 @@ button.share-dot:hover {
   font-size: 10px;
 }
 
+.wiki-picker-badge.is-similar {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+:root[data-theme="dark"] .wiki-picker-badge.is-similar {
+  background: rgba(251, 191, 36, 0.2);
+  color: #fde68a;
+}
+
+.wiki-picker-item.is-create .wiki-picker-title {
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
 @media (max-width: 768px) {
   .move-dialog-hint {
     display: none;

@@ -266,27 +266,31 @@ export function extractWikiLinks(text) {
 }
 
 /**
- * Computes a bounded Levenshtein edit distance for typo-tolerant suggestions.
+ * Computes a bounded Damerau-Levenshtein edit distance (treats adjacent letter
+ * swaps like "guied" <-> "guide" as distance 1) for typo-tolerant suggestions.
  */
 function levenshtein(a, b) {
   const m = a.length;
   const n = b.length;
   if (Math.abs(m - n) > 3) return 99;
-  const prev = new Array(n + 1);
-  const curr = new Array(n + 1);
-  for (let j = 0; j <= n; j += 1) prev[j] = j;
+  const dp = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+  for (let i = 0; i <= m; i += 1) dp[i][0] = i;
+  for (let j = 0; j <= n; j += 1) dp[0][j] = j;
   for (let i = 1; i <= m; i += 1) {
-    curr[0] = i;
-    let rowMin = curr[0];
+    let rowMin = dp[i][0];
     for (let j = 1; j <= n; j += 1) {
       const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
-      if (curr[j] < rowMin) rowMin = curr[j];
+      let val = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+      // Adjacent transposition (e.g. "guied" -> "guide")
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        val = Math.min(val, dp[i - 2][j - 2] + 1);
+      }
+      dp[i][j] = val;
+      if (val < rowMin) rowMin = val;
     }
     if (rowMin > 3) return 99;
-    for (let j = 0; j <= n; j += 1) prev[j] = curr[j];
   }
-  return prev[n];
+  return dp[m][n];
 }
 
 /**

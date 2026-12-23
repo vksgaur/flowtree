@@ -117,6 +117,7 @@ const el = {
   wikiPicker: document.getElementById('wiki-picker'),
   slashPicker: document.getElementById('slash-picker'),
   mentionPicker: document.getElementById('mention-picker'),
+  tagPicker: document.getElementById('tag-picker'),
 
   mobileToolbar: document.getElementById('mobile-toolbar'),
 
@@ -233,6 +234,7 @@ let lastAutoSyncAttemptAt = 0;
 let wikiPickerState = null; // { textarea, nodeId, field, startIdx, query, items, index }
 let slashPickerState = null; // { textarea, nodeId, field, startIdx, query, items, index }
 let mentionPickerState = null; // { textarea, nodeId, field, startIdx, query, items, index }
+let tagPickerState = null; // { textarea, nodeId, field, startIdx, query, items, index }
 let isZenMode = false;
 let suppressHistoryPush = false;
 let graphInstance = null;
@@ -834,6 +836,7 @@ function updateWikiPicker(textarea, nodeId, field) {
 
   closeSlashPicker();
   closeMentionPicker();
+  closeTagPicker();
   const items = getWikiSuggestions(match.query, nodeId);
   if (!items.length) {
     closeWikiPicker();
@@ -1352,9 +1355,10 @@ function findMentionQueryAtCursor(textarea) {
   const pos = textarea.selectionStart ?? 0;
   if (pos !== (textarea.selectionEnd ?? pos)) return null;
   const before = textarea.value.slice(0, pos);
-  const m = /(?:^|[\s(])@([a-zA-Z][\w-]*|[a-zA-Z]?)$/.exec(before);
+  const m = /(?:^|[\s(])@([a-zA-Z0-9][\w-]*|[a-zA-Z0-9]?)$/.exec(before);
   if (!m) return null;
   const query = m[1] || '';
+  if (/^\d{4}-/.test(query)) return null; // leave @YYYY-MM-DD dates alone
   const startIdx = pos - query.length - 1;
   return { startIdx, query };
 }
@@ -1369,16 +1373,30 @@ function updateMentionPicker(textarea, nodeId, field) {
     closeMentionPicker();
     return;
   }
-  const mentions = store.getMentions();
-  const items = mentions
-    .map((m) => ({ ...m, score: fuzzyMatchScore(match.query, m.mention.slice(1)) }))
+  closeTagPicker();
+  const qLower = match.query.toLowerCase();
+  const cursorEnd = textarea.selectionStart ?? textarea.value.length;
+  const mentions = store.getMentions({
+    exclude: { nodeId, field, startIdx: match.startIdx, endIdx: cursorEnd },
+  });
+  const matched = mentions
+    .map((m) => {
+      const score = fuzzyMatchScore(match.query, m.mention.slice(1));
+      return { ...m, score, isTypo: Boolean(qLower) && score > 0 && score <= 360 };
+    })
     .filter((m) => !match.query || m.score > 0)
     .sort((a, b) => b.score - a.score || b.count - a.count)
     .slice(0, 7);
 
-  if (!items.length) {
+  if (!matched.length) {
     closeMentionPicker();
     return;
+  }
+
+  const exactExists = qLower && mentions.some((m) => m.mention.toLowerCase() === `@${qLower}`);
+  const items = [...matched];
+  if (qLower && !exactExists) {
+    items.push({ mention: `@${match.query}`, count: 0, isCreate: true });
   }
 
   mentionPickerState = {
@@ -1398,15 +1416,16 @@ function renderMentionPicker() {
   if (!mentionPickerState) return;
   el.mentionPicker.textContent = '';
 
+  const hasTypo = mentionPickerState.items.some((it) => it.isTypo);
   const hint = document.createElement('div');
   hint.className = 'wiki-picker-hint';
-  hint.textContent = 'People / @mentions';
+  hint.textContent = hasTypo ? 'People / @mentions — did you mean one of these?' : 'People / @mentions';
   el.mentionPicker.appendChild(hint);
 
   mentionPickerState.items.forEach((item, idx) => {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = `wiki-picker-item${idx === mentionPickerState.index ? ' is-selected' : ''}`;
+    btn.className = `wiki-picker-item${idx === mentionPickerState.index ? ' is-selected' : ''}${item.isCreate ? ' is-create' : ''}`;
     btn.setAttribute('role', 'option');
     btn.setAttribute('aria-selected', String(idx === mentionPickerState.index));
 
@@ -1414,12 +1433,20 @@ function renderMentionPicker() {
     main.className = 'wiki-picker-main';
     const title = document.createElement('div');
     title.className = 'wiki-picker-title';
-    title.textContent = item.mention;
+    title.textContent = item.isCreate ? `Create new ${item.mention}` : item.mention;
     main.appendChild(title);
 
     const badge = document.createElement('span');
-    badge.className = 'wiki-picker-badge';
-    badge.textContent = `${item.count}×`;
+    if (item.isCreate) {
+      badge.className = 'wiki-picker-badge';
+      badge.textContent = 'New';
+    } else if (item.isTypo) {
+      badge.className = 'wiki-picker-badge is-similar';
+      badge.textContent = `Similar · ${item.count}×`;
+    } else {
+      badge.className = 'wiki-picker-badge';
+      badge.textContent = `${item.count}×`;
+    }
 
     btn.append(main, badge);
     btn.addEventListener('mousedown', (e) => e.preventDefault());
@@ -1460,10 +1487,10 @@ function acceptMentionSuggestion(item) {
   textarea.setSelectionRange(nextCaret, nextCaret);
   if (field === 'note') {
     store.updateNote(nodeId, nextVal);
-  } else {
+  } else if (field === 'text') {
     store.updateText(nodeId, nextVal);
   }
-  autoResizeTextarea(textarea);
+  if (field !== 'capture') autoResizeTextarea(textarea);
   closeMentionPicker();
   textarea.focus();
 }
@@ -1498,6 +1525,189 @@ function handleMentionPickerKeydown(e) {
   if (e.key === 'Escape') {
     e.preventDefault();
     closeMentionPicker();
+    return true;
+  }
+  return false;
+}
+
+// ==========================================================================
+// Inline #Tag Suggestion Picker (Typo-Tolerant to Prevent Duplicate Spellings)
+// ==========================================================================
+
+function findTagQueryAtCursor(textarea) {
+  const pos = textarea.selectionStart ?? 0;
+  if (pos !== (textarea.selectionEnd ?? pos)) return null;
+  const before = textarea.value.slice(0, pos);
+  const m = /(?:^|[\s(])#([a-zA-Z0-9][\w-]*|[a-zA-Z0-9]?)$/.exec(before);
+  if (!m) return null;
+  const query = m[1] || '';
+  const startIdx = pos - query.length - 1;
+  return { startIdx, query };
+}
+
+function updateTagPicker(textarea, nodeId, field) {
+  if (wikiPickerState || slashPickerState || !el.tagPicker) {
+    closeTagPicker();
+    return;
+  }
+  const match = findTagQueryAtCursor(textarea);
+  if (!match) {
+    closeTagPicker();
+    return;
+  }
+  closeMentionPicker();
+
+  const qLower = match.query.toLowerCase();
+  const cursorEnd = textarea.selectionStart ?? textarea.value.length;
+  const tags = store.getTags({
+    exclude: { nodeId, field, startIdx: match.startIdx, endIdx: cursorEnd },
+  });
+  const matched = tags
+    .map((t) => {
+      const score = fuzzyMatchScore(match.query, t.tag.slice(1));
+      return { ...t, score, isTypo: Boolean(qLower) && score > 0 && score <= 360 };
+    })
+    .filter((t) => !match.query || t.score > 0)
+    .sort((a, b) => b.score - a.score || b.count - a.count)
+    .slice(0, 7);
+
+  if (!matched.length) {
+    closeTagPicker();
+    return;
+  }
+
+  const exactExists = qLower && tags.some((t) => t.tag.toLowerCase() === `#${qLower}`);
+  const items = [...matched];
+  if (qLower && !exactExists) {
+    items.push({ tag: `#${match.query}`, count: 0, isCreate: true });
+  }
+
+  tagPickerState = {
+    textarea,
+    nodeId,
+    field,
+    startIdx: match.startIdx,
+    query: match.query,
+    items,
+    index: 0,
+  };
+  renderTagPicker();
+  positionPopoverUnder(el.tagPicker, textarea);
+}
+
+function renderTagPicker() {
+  if (!tagPickerState || !el.tagPicker) return;
+  el.tagPicker.textContent = '';
+
+  const hasTypo = tagPickerState.items.some((it) => it.isTypo);
+  const hint = document.createElement('div');
+  hint.className = 'wiki-picker-hint';
+  hint.textContent = hasTypo ? 'Existing #tags — did you mean one of these?' : 'Existing #tags';
+  el.tagPicker.appendChild(hint);
+
+  tagPickerState.items.forEach((item, idx) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `wiki-picker-item${idx === tagPickerState.index ? ' is-selected' : ''}${item.isCreate ? ' is-create' : ''}`;
+    btn.setAttribute('role', 'option');
+    btn.setAttribute('aria-selected', String(idx === tagPickerState.index));
+
+    const main = document.createElement('div');
+    main.className = 'wiki-picker-main';
+    const title = document.createElement('div');
+    title.className = 'wiki-picker-title';
+    title.textContent = item.isCreate ? `Create new ${item.tag}` : item.tag;
+    main.appendChild(title);
+
+    const badge = document.createElement('span');
+    if (item.isCreate) {
+      badge.className = 'wiki-picker-badge';
+      badge.textContent = 'New';
+    } else if (item.isTypo) {
+      badge.className = 'wiki-picker-badge is-similar';
+      badge.textContent = `Similar · ${item.count}×`;
+    } else {
+      badge.className = 'wiki-picker-badge';
+      badge.textContent = `${item.count}×`;
+    }
+
+    btn.append(main, badge);
+    btn.addEventListener('mousedown', (e) => e.preventDefault());
+    btn.addEventListener('mouseenter', () => {
+      if (!tagPickerState) return;
+      tagPickerState.index = idx;
+      highlightTagPicker();
+    });
+    btn.addEventListener('click', () => acceptTagSuggestion(item));
+    el.tagPicker.appendChild(btn);
+  });
+
+  el.tagPicker.hidden = false;
+}
+
+function highlightTagPicker() {
+  if (!tagPickerState || !el.tagPicker) return;
+  const btns = el.tagPicker.querySelectorAll('.wiki-picker-item');
+  btns.forEach((b, i) => {
+    const active = i === tagPickerState.index;
+    b.classList.toggle('is-selected', active);
+    b.setAttribute('aria-selected', String(active));
+    if (active) b.scrollIntoView({ block: 'nearest' });
+  });
+}
+
+function acceptTagSuggestion(item) {
+  if (!tagPickerState || !item) return;
+  const { textarea, nodeId, field, startIdx } = tagPickerState;
+  const cursor = textarea.selectionStart ?? textarea.value.length;
+  const before = textarea.value.slice(0, startIdx);
+  const after = textarea.value.slice(cursor);
+  const needsSpace = after.length === 0 || !/^\s/.test(after);
+  const nextVal = `${before}${item.tag}${needsSpace ? ' ' : ''}${after}`;
+  const nextCaret = before.length + item.tag.length + (needsSpace ? 1 : 0);
+
+  textarea.value = nextVal;
+  textarea.setSelectionRange(nextCaret, nextCaret);
+  if (field === 'note') {
+    store.updateNote(nodeId, nextVal);
+  } else if (field === 'text') {
+    store.updateText(nodeId, nextVal);
+  }
+  if (field !== 'capture') autoResizeTextarea(textarea);
+  closeTagPicker();
+  textarea.focus();
+}
+
+function closeTagPicker() {
+  tagPickerState = null;
+  if (el.tagPicker) el.tagPicker.hidden = true;
+}
+
+function handleTagPickerKeydown(e) {
+  if (!tagPickerState || !el.tagPicker || el.tagPicker.hidden) return false;
+  const count = tagPickerState.items.length;
+  if (!count) return false;
+
+  if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    tagPickerState.index = (tagPickerState.index + 1) % count;
+    highlightTagPicker();
+    return true;
+  }
+  if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    tagPickerState.index = (tagPickerState.index - 1 + count) % count;
+    highlightTagPicker();
+    return true;
+  }
+  if (e.key === 'Enter' || e.key === 'Tab') {
+    e.preventDefault();
+    acceptTagSuggestion(tagPickerState.items[tagPickerState.index]);
+    return true;
+  }
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    closeTagPicker();
     return true;
   }
   return false;
@@ -2097,9 +2307,13 @@ function buildTableRowElement(nodeId, node, depth, hasChildren, isCollapsed, sea
     }
     store.updateText(nodeId, itemInput.value);
     autoResizeTextarea(itemInput);
+    updateMentionPicker(itemInput, nodeId, 'text');
+    updateTagPicker(itemInput, nodeId, 'text');
   });
 
   itemInput.addEventListener('keydown', (e) => {
+    if (handleMentionPickerKeydown(e)) return;
+    if (handleTagPickerKeydown(e)) return;
     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
       e.preventDefault();
       store.toggleComplete(nodeId);
@@ -2196,9 +2410,13 @@ function buildTableRowElement(nodeId, node, depth, hasChildren, isCollapsed, sea
   noteInput.addEventListener('input', () => {
     store.updateNote(nodeId, noteInput.value);
     autoResizeTextarea(noteInput);
+    updateMentionPicker(noteInput, nodeId, 'note');
+    updateTagPicker(noteInput, nodeId, 'note');
   });
 
   noteInput.addEventListener('keydown', (e) => {
+    if (handleMentionPickerKeydown(e)) return;
+    if (handleTagPickerKeydown(e)) return;
     if (e.key === 'Escape' || ((e.metaKey || e.ctrlKey) && e.key === 'Enter')) {
       e.preventDefault();
       noteInput.blur();
@@ -2217,6 +2435,8 @@ function buildTableRowElement(nodeId, node, depth, hasChildren, isCollapsed, sea
 
   // Update formatted text & derived Tags/Due cells on blur
   itemInput.addEventListener('blur', () => {
+    closeMentionPicker();
+    closeTagPicker();
     itemStack.classList.remove('is-editing');
     const latest = store.getNode(nodeId);
     if (latest) {
@@ -2232,6 +2452,8 @@ function buildTableRowElement(nodeId, node, depth, hasChildren, isCollapsed, sea
   });
 
   noteInput.addEventListener('blur', () => {
+    closeMentionPicker();
+    closeTagPicker();
     noteStack.classList.remove('is-editing');
     const latest = store.getNode(nodeId);
     if (latest) {
@@ -2476,6 +2698,7 @@ function buildNodeElement(nodeId, hideCompleted, search) {
     closeWikiPicker();
     closeSlashPicker();
     closeMentionPicker();
+    closeTagPicker();
     hideFormatBar();
     row.classList.remove('is-editing');
     const latest = store.getNode(nodeId);
@@ -2505,6 +2728,7 @@ function buildNodeElement(nodeId, hideCompleted, search) {
     updateWikiPicker(textInput, nodeId, 'text');
     updateSlashPicker(textInput, nodeId, 'text');
     updateMentionPicker(textInput, nodeId, 'text');
+    updateTagPicker(textInput, nodeId, 'text');
   });
 
   textInput.addEventListener('keyup', (e) => {
@@ -2512,6 +2736,7 @@ function buildNodeElement(nodeId, hideCompleted, search) {
       updateWikiPicker(textInput, nodeId, 'text');
       updateSlashPicker(textInput, nodeId, 'text');
       updateMentionPicker(textInput, nodeId, 'text');
+      updateTagPicker(textInput, nodeId, 'text');
     }
     updateFormatBar(textInput, nodeId, 'text');
   });
@@ -2528,6 +2753,7 @@ function buildNodeElement(nodeId, hideCompleted, search) {
     updateWikiPicker(textInput, nodeId, 'text');
     updateSlashPicker(textInput, nodeId, 'text');
     updateMentionPicker(textInput, nodeId, 'text');
+    updateTagPicker(textInput, nodeId, 'text');
     updateFormatBar(textInput, nodeId, 'text');
   });
 
@@ -2608,6 +2834,7 @@ function buildNodeElement(nodeId, hideCompleted, search) {
     closeWikiPicker();
     closeSlashPicker();
     closeMentionPicker();
+    closeTagPicker();
     hideFormatBar();
     noteWrap.classList.remove('is-editing-note');
     const latest = store.getNode(nodeId);
@@ -2628,6 +2855,7 @@ function buildNodeElement(nodeId, hideCompleted, search) {
     updateWikiPicker(noteInput, nodeId, 'note');
     updateSlashPicker(noteInput, nodeId, 'note');
     updateMentionPicker(noteInput, nodeId, 'note');
+    updateTagPicker(noteInput, nodeId, 'note');
     updateFormatBar(noteInput, nodeId, 'note');
   });
 
@@ -2643,6 +2871,7 @@ function buildNodeElement(nodeId, hideCompleted, search) {
     if (handleWikiPickerKeydown(e)) return;
     if (handleSlashPickerKeydown(e)) return;
     if (handleMentionPickerKeydown(e)) return;
+    if (handleTagPickerKeydown(e)) return;
     if (handleSmartWrap(e, nodeId, noteInput, 'note')) return;
     if (e.key === 'Escape' || (e.key === 'Enter' && (e.metaKey || e.ctrlKey))) {
       e.preventDefault();
@@ -2816,6 +3045,7 @@ function handleTextKeydown(e, nodeId, input) {
   if (handleWikiPickerKeydown(e)) return;
   if (handleSlashPickerKeydown(e)) return;
   if (handleMentionPickerKeydown(e)) return;
+  if (handleTagPickerKeydown(e)) return;
   if (handleSmartWrap(e, nodeId, input, 'text')) return;
   const mod = e.metaKey || e.ctrlKey;
 
@@ -4955,6 +5185,7 @@ el.scrollContainer.addEventListener('scroll', () => {
   if (wikiPickerState) closeWikiPicker();
   if (slashPickerState) closeSlashPicker();
   if (mentionPickerState) closeMentionPicker();
+  if (tagPickerState) closeTagPicker();
   if (formatBarTarget) hideFormatBar();
 }, { passive: true });
 
@@ -5052,5 +5283,5 @@ if (
   'serviceWorker' in navigator &&
   (window.location.protocol === 'https:' || window.location.hostname === 'localhost')
 ) {
-  navigator.serviceWorker.register('./sw.js').catch(() => {});
+  navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => {});
 }

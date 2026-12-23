@@ -2,7 +2,7 @@
 // Caches the static app shell for instant offline loading.
 // Never caches GitHub API sync requests.
 
-const CACHE_NAME = 'flowtree-v10';
+const CACHE_NAME = 'flowtree-v12';
 const APP_SHELL = [
   './',
   './index.html',
@@ -22,7 +22,7 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll(APP_SHELL))
+      .then((cache) => cache.addAll(APP_SHELL.map((url) => new Request(url, { cache: 'reload' }))))
       .then(() => self.skipWaiting())
   );
 });
@@ -66,7 +66,7 @@ self.addEventListener('fetch', (event) => {
   // Stale-while-revalidate for static assets (CSS, JS, SVG, manifest)
   event.respondWith(
     caches.match(req).then((cached) => {
-      const networkFetch = fetch(req)
+      const networkFetch = fetch(req, { cache: 'no-cache' })
         .then((res) => {
           if (res.ok) {
             const copy = res.clone();

@@ -16,7 +16,7 @@ A fast, minimalist, local-first personal outliner inspired by Workflowy. Zero bu
 - **Collapsed Count & Progress Pills** — subtle `4` or `2/5` pills next to collapsed parent bullets
 - **Smart Wrap** — select text and press `*`, `` ` ``, `~`, `[`, `(`, or `"` to wrap it
 - **Smart Multi-Line Paste & Named Links** — paste bulleted lists to create nested FlowTree bullets automatically, paste a URL over selected text to create `[Label](url)`, and display Drive/PDF links as tidy attachment chips
-- **Recent Pages, People / `@Mentions` Sidebar & `@` Autocomplete** — quick-jump to your last 5 visited pages and get fuzzy suggestions for `@mentions`
+- **Recent Pages, People / `@Mentions` Sidebar & Typo-Tolerant `#tag` / `@mention` Autocomplete** — quick-jump to your last 5 visited pages and get fuzzy suggestions (with *"Similar"* warnings and *"Create new"* option) as you type `#` or `@` in Outline or Table view so duplicate spellings don't pile up
 - **Reading Density Toggle (`Aa`)** — cycle between `Compact`, `Default`, and `Comfortable` layouts
 - **Inline Tables** — paste tabular data directly from Excel, Google Sheets, Notion, CSV, or Markdown pipe tables into any bullet or note (or type `/table`) to insert a real, directly editable inline table with `+ Row`, `+ Col`, `Copy`, `Raw`, and `Delete` controls; works seamlessly with Undo/Redo, GitHub Sync, PDF export, and page sharing
 - **Quick Capture (`⇧⌘Space` or floating `+`)** — capture fleeting thoughts straight to `Today`, `Inbox`, or the current page without losing your place

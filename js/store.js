@@ -928,12 +928,21 @@ export class OutlineStore {
     return list.sort((a, b) => a.text.localeCompare(b.text));
   }
 
-  getTags() {
+  getTags({ exclude = null } = {}) {
     const counts = new Map();
     const tagRe = /(^|[\s(])(#[a-zA-Z0-9][\w-]*)/g;
     for (const node of Object.values(this.state.nodes)) {
       if (node.id === this.state.rootId) continue;
-      const combined = `${node.text}\n${node.note}`;
+      let text = node.text;
+      let note = node.note;
+      if (exclude && node.id === exclude.nodeId) {
+        if (exclude.field === 'note') {
+          note = note.slice(0, exclude.startIdx) + ' ' + note.slice(exclude.endIdx);
+        } else {
+          text = text.slice(0, exclude.startIdx) + ' ' + text.slice(exclude.endIdx);
+        }
+      }
+      const combined = `${text}\n${note}`;
       const seenInNode = new Set();
       let m;
       tagRe.lastIndex = 0;
@@ -950,13 +959,22 @@ export class OutlineStore {
       .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
   }
 
-  getMentions() {
+  getMentions({ exclude = null } = {}) {
     const counts = new Map();
     const mentionRe = /(^|[\s(])(@[a-zA-Z0-9][\w-]*)/g;
     const dateTokenRe = /^@\d{4}-\d{2}-\d{2}$/;
     for (const node of Object.values(this.state.nodes)) {
       if (node.id === this.state.rootId) continue;
-      const combined = `${node.text}\n${node.note}`;
+      let text = node.text;
+      let note = node.note;
+      if (exclude && node.id === exclude.nodeId) {
+        if (exclude.field === 'note') {
+          note = note.slice(0, exclude.startIdx) + ' ' + note.slice(exclude.endIdx);
+        } else {
+          text = text.slice(0, exclude.startIdx) + ' ' + text.slice(exclude.endIdx);
+        }
+      }
+      const combined = `${text}\n${note}`;
       const seenInNode = new Set();
       let m;
       mentionRe.lastIndex = 0;
