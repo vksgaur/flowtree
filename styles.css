@@ -2420,11 +2420,26 @@ code {
    ========================================================================== */
 
 .graph-dialog {
-  max-width: min(980px, calc(100vw - 28px));
+  max-width: min(1260px, calc(100vw - 24px));
   width: 100%;
-  height: min(680px, calc(100dvh - 48px));
+  height: min(820px, calc(100dvh - 36px));
   display: none;
   flex-direction: column;
+}
+
+.graph-spacing-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  padding: 0 4px;
+}
+
+.graph-spacing-control input[type="range"] {
+  width: 72px;
+  accent-color: var(--accent);
+  cursor: pointer;
 }
 
 .graph-dialog[open] {

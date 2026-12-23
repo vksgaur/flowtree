@@ -344,9 +344,13 @@
           <input id="graph-isolated-toggle" type="checkbox" />
           <span>Unlinked</span>
         </label>
+        <label class="graph-spacing-control" title="Adjust spacing between nodes">
+          <span>Spacing</span>
+          <input id="graph-spacing-input" type="range" min="0.8" max="2.0" step="0.1" value="1.25" aria-label="Node spacing" />
+        </label>
         <div class="graph-zoom-group">
           <button id="graph-zoom-out" class="icon-btn" type="button" title="Zoom out" aria-label="Zoom out">−</button>
-          <button id="graph-zoom-reset" class="icon-btn" type="button" title="Reset view" aria-label="Reset view">⌖</button>
+          <button id="graph-zoom-reset" class="icon-btn" type="button" title="Fit graph to view" aria-label="Fit graph to view">⌖</button>
           <button id="graph-zoom-in" class="icon-btn" type="button" title="Zoom in" aria-label="Zoom in">+</button>
         </div>
         <button class="icon-btn" type="button" data-close-dialog="graph-dialog" aria-label="Close">×</button>

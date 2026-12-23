@@ -175,6 +175,7 @@ const el = {
   graphSearchInput: document.getElementById('graph-search-input'),
   graphTagsToggle: document.getElementById('graph-tags-toggle'),
   graphIsolatedToggle: document.getElementById('graph-isolated-toggle'),
+  graphSpacingInput: document.getElementById('graph-spacing-input'),
   graphZoomIn: document.getElementById('graph-zoom-in'),
   graphZoomOut: document.getElementById('graph-zoom-out'),
   graphZoomReset: document.getElementById('graph-zoom-reset'),
@@ -5011,13 +5012,16 @@ el.graphIsolatedToggle.addEventListener('change', refreshGraphData);
 el.graphSearchInput.addEventListener('input', () => {
   if (graphInstance) graphInstance.setSearch(el.graphSearchInput.value);
 });
+el.graphSpacingInput?.addEventListener('input', () => {
+  if (graphInstance) graphInstance.setSpread(el.graphSpacingInput.value);
+});
 el.graphZoomIn.addEventListener('click', () => graphInstance?.zoomBy(1.25));
 el.graphZoomOut.addEventListener('click', () => graphInstance?.zoomBy(0.8));
 el.graphZoomReset.addEventListener('click', () => graphInstance?.resetView());
 
 window.addEventListener('resize', () => {
   if (el.graphDialog.open && graphInstance) {
-    graphInstance.resize();
+    graphInstance.resize({ refit: true });
   }
 });
 
