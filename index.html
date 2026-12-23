@@ -259,6 +259,7 @@
     <button role="menuitem" data-menu="note" type="button">Add / edit note <kbd>⇧↵</kbd></button>
     <div class="menu-sep"></div>
     <button role="menuitem" data-menu="zoom" type="button">Zoom in <kbd>⌘]</kbd></button>
+    <button role="menuitem" data-menu="move" type="button">Move to…</button>
     <button role="menuitem" data-menu="duplicate" type="button">Duplicate</button>
     <button role="menuitem" data-menu="copy-md" type="button">Copy as Markdown</button>
     <button role="menuitem" data-menu="copy-link" type="button">Copy link to bullet</button>
@@ -375,6 +376,34 @@
       <kbd>Esc</kbd>
     </div>
     <ul id="palette-results" class="palette-results" role="listbox"></ul>
+  </dialog>
+
+  <!-- Move Node To… Dialog -->
+  <dialog id="move-dialog" class="dialog palette-dialog move-dialog" aria-labelledby="move-dialog-title">
+    <div class="move-dialog-header">
+      <span id="move-dialog-title" class="move-dialog-title">Move item to…</span>
+      <button class="icon-btn" type="button" data-close-dialog="move-dialog" aria-label="Close">×</button>
+    </div>
+    <div class="palette-input-row">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+      <input id="move-search-input" type="text" placeholder="Search destination node (or Home)…" autocomplete="off" spellcheck="false" />
+      <kbd>Esc</kbd>
+    </div>
+    <ul id="move-results" class="palette-results" role="listbox" aria-label="Destination nodes"></ul>
+    <div class="move-dialog-footer">
+      <span class="muted">Place at:</span>
+      <div class="move-pos-toggle" role="radiogroup" aria-label="Placement position">
+        <label class="move-pos-pill">
+          <input type="radio" name="move-position" value="bottom" checked />
+          <span>Bottom</span>
+        </label>
+        <label class="move-pos-pill">
+          <input type="radio" name="move-position" value="top" />
+          <span>Top</span>
+        </label>
+      </div>
+      <span class="move-dialog-hint muted"><kbd>↑</kbd><kbd>↓</kbd> select · <kbd>↵</kbd> move</span>
+    </div>
   </dialog>
 
   <!-- Import / Export Dialog -->

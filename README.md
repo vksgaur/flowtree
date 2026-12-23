@@ -7,7 +7,7 @@ A fast, minimalist, local-first personal outliner inspired by Workflowy. Zero bu
 - **Infinite nested bullets** with subtle guide lines and Workflowy-style halo rings on collapsed parent bullets
 - **Zoom into any bullet** by clicking its dot (or `⌘/Ctrl + ]`) with clickable breadcrumb navigation
 - **Keyboard-first editing** — split with `Enter`, indent/outdent with `Tab` / `Shift+Tab`, reorder with `Alt+Shift+↑/↓`, notes with `Shift+Enter`, complete with `⌘/Ctrl+Enter`, delete/merge with `Backspace`, and full Undo/Redo (`⌘/Ctrl+Z`)
-- **Drag and drop** any bullet dot to reorder or nest items under another bullet
+- **Drag and drop** any bullet dot to reorder or nest items under another bullet, or use **`⋯` → Move to…** (or **`⌘K` → Move bullet / page to…**) to search and move any item & its nested children directly into any other node across your outline (works in both Outline and Table layouts, plus mobile)
 - **Rich inline formatting** — clickable `#tags`, `@mentions`, URLs, `**bold**`, `*italic*`, `` `code` ``, and `~~strikethrough~~` (safely rendered without HTML injection)
 - **`[[Wiki-Links]]` & Backlinks** — type `[[` for typo-tolerant fuzzy suggestions across existing nodes & previously referenced concepts (preventing duplicate spellings); click any link to jump to or auto-create a blank concept node under `Concepts`, and view **Linked references** & **Unlinked mentions** at the bottom of any zoomed node
 - **Daily Journal (`Today` / `⌘/Ctrl+D`)** — one click creates or opens `Journal › YYYY-MM-DD (Day)`

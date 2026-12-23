@@ -129,6 +129,11 @@ const el = {
   paletteInput: document.getElementById('palette-input'),
   paletteResults: document.getElementById('palette-results'),
 
+  moveDialog: document.getElementById('move-dialog'),
+  moveDialogTitle: document.getElementById('move-dialog-title'),
+  moveSearchInput: document.getElementById('move-search-input'),
+  moveResults: document.getElementById('move-results'),
+
   ioDialog: document.getElementById('io-dialog'),
   exportJsonBtn: document.getElementById('export-json-btn'),
   exportOpmlBtn: document.getElementById('export-opml-btn'),
@@ -217,6 +222,9 @@ let syncTimer = null;
 let sidebarRefreshTimer = null;
 let paletteIndex = 0;
 let paletteItems = [];
+let moveSourceId = null;
+let moveItems = [];
+let moveIndex = 0;
 let syncInFlight = false;
 let syncStatusKind = 'idle'; // 'idle' | 'syncing' | 'synced' | 'dirty' | 'offline' | 'error'
 let syncErrorText = '';
@@ -3012,6 +3020,9 @@ el.nodeMenu.addEventListener('click', async (e) => {
     case 'zoom':
       store.setZoom(id);
       break;
+    case 'move':
+      openMoveDialog(id);
+      break;
     case 'star':
       store.toggleStar(id);
       break;
@@ -3180,6 +3191,22 @@ function getPaletteCommands() {
     },
     {
       group: 'Actions',
+      title: 'Move bullet / page to…',
+      sub: 'Move active bullet (or current page) into another node',
+      run: () => {
+        const targetId =
+          activeNodeId && activeNodeId !== store.state.rootId && store.getNode(activeNodeId)
+            ? activeNodeId
+            : store.state.zoomId;
+        if (targetId === store.state.rootId) {
+          showToast('Click a bullet first, or use its ⋯ menu → Move to…');
+          return;
+        }
+        openMoveDialog(targetId);
+      },
+    },
+    {
+      group: 'Actions',
       title: 'Share current page (read-only)…',
       sub: 'Create a private link or HTML file containing only this page',
       run: () => openShareDialog(store.state.zoomId),
@@ -3327,6 +3354,192 @@ el.paletteInput.addEventListener('keydown', (e) => {
     if (chosen) {
       el.paletteDialog.close();
       chosen.run();
+    }
+  }
+});
+
+// ==========================================================================
+// Move Node To… Picker Dialog
+// ==========================================================================
+
+function openMoveDialog(sourceId) {
+  if (!el.moveDialog) return;
+  if (!sourceId || sourceId === store.state.rootId) {
+    showToast('Home cannot be moved');
+    return;
+  }
+  const srcNode = store.getNode(sourceId);
+  if (!srcNode) return;
+
+  moveSourceId = sourceId;
+  moveIndex = 0;
+  const label = plainPreview(srcNode.text) || 'Untitled bullet';
+  const truncated = label.length > 44 ? `${label.slice(0, 43)}…` : label;
+  const subStats = store.getSubtreeStats(sourceId);
+  const childHint = subStats.total > 0 ? ` (+${subStats.total} nested)` : '';
+  el.moveDialogTitle.textContent = `Move “${truncated}”${childHint} to…`;
+  el.moveSearchInput.value = '';
+  renderMoveResults();
+  if (!el.moveDialog.open) el.moveDialog.showModal();
+  el.moveSearchInput.focus();
+}
+
+function getMoveCandidates(sourceId, query) {
+  const currentParentId = store.getParentId(sourceId);
+  const q = (query || '').trim();
+  const candidates = [];
+
+  for (const node of Object.values(store.state.nodes)) {
+    if (node.id === sourceId) continue;
+    if (store.isAncestor(sourceId, node.id)) continue;
+
+    const isRoot = node.id === store.state.rootId;
+    const title = isRoot ? 'Home (top level)' : plainPreview(node.text) || 'Untitled bullet';
+    const pathNodes = isRoot ? [] : store.getBreadcrumbs(node.id).slice(0, -1);
+    const pathStr = pathNodes.map((p) => plainPreview(p.text) || 'Home').join(' › ');
+    const isCurrentParent = node.id === currentParentId;
+
+    let score = 0;
+    if (!q) {
+      score = isRoot ? 2000 : isCurrentParent ? 1500 : 100 - Math.min(pathNodes.length * 10, 80);
+    } else {
+      const titleScore = fuzzyMatchScore(q, title);
+      const pathScore = pathStr ? fuzzyMatchScore(q, pathStr) * 0.6 : 0;
+      score = Math.max(titleScore, pathScore);
+      if (score === 0) continue;
+    }
+
+    candidates.push({
+      id: node.id,
+      title,
+      sub: isRoot ? 'Root outline' : pathStr || 'Home',
+      isCurrentParent,
+      isRoot,
+      score,
+    });
+  }
+
+  candidates.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    return a.title.localeCompare(b.title);
+  });
+
+  return candidates.slice(0, 60);
+}
+
+function renderMoveResults() {
+  if (!el.moveResults || !moveSourceId) return;
+  const q = el.moveSearchInput.value.trim();
+  el.moveResults.textContent = '';
+
+  const list = getMoveCandidates(moveSourceId, q);
+  moveItems = list;
+
+  // Default highlight to first selectable (non-current-parent) destination
+  const firstValid = list.findIndex((c) => !c.isCurrentParent);
+  moveIndex = firstValid !== -1 ? firstValid : 0;
+
+  if (!list.length) {
+    const empty = document.createElement('li');
+    empty.className = 'palette-empty';
+    empty.textContent = `No matching destination for “${q}”.`;
+    el.moveResults.appendChild(empty);
+    return;
+  }
+
+  list.forEach((item, idx) => {
+    const li = document.createElement('li');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.role = 'option';
+    btn.className = `palette-item${idx === moveIndex ? ' is-selected' : ''}${item.isCurrentParent ? ' is-current-parent' : ''}`;
+    btn.setAttribute('aria-selected', String(idx === moveIndex));
+
+    const main = document.createElement('div');
+    main.className = 'palette-item-main';
+    const title = document.createElement('div');
+    title.className = 'palette-item-title';
+    title.textContent = item.title;
+    const sub = document.createElement('div');
+    sub.className = 'palette-item-sub';
+    sub.textContent = item.sub;
+    main.append(title, sub);
+    btn.appendChild(main);
+
+    if (item.isCurrentParent) {
+      const badge = document.createElement('span');
+      badge.className = 'move-current-badge';
+      badge.textContent = 'Current';
+      btn.appendChild(badge);
+    }
+
+    btn.addEventListener('mouseenter', () => {
+      moveIndex = idx;
+      highlightMoveIndex();
+    });
+    btn.addEventListener('click', () => {
+      if (item.isCurrentParent) return;
+      executeMoveNode(item.id);
+    });
+
+    li.appendChild(btn);
+    el.moveResults.appendChild(li);
+  });
+}
+
+function highlightMoveIndex() {
+  const btns = el.moveResults.querySelectorAll('.palette-item');
+  btns.forEach((b, i) => {
+    const active = i === moveIndex;
+    b.classList.toggle('is-selected', active);
+    b.setAttribute('aria-selected', String(active));
+    if (active) b.scrollIntoView({ block: 'nearest' });
+  });
+}
+
+function executeMoveNode(targetParentId) {
+  if (!moveSourceId || !targetParentId) return;
+  const srcNode = store.getNode(moveSourceId);
+  const tgtNode = store.getNode(targetParentId);
+  if (!srcNode || !tgtNode) return;
+
+  const pos = document.querySelector('input[name="move-position"]:checked')?.value || 'bottom';
+  const insertIdx = pos === 'top' ? 0 : tgtNode.children.length;
+
+  const srcLabel = plainPreview(srcNode.text) || 'item';
+  const tgtLabel = targetParentId === store.state.rootId ? 'Home' : plainPreview(tgtNode.text) || 'destination';
+  const moved = store.moveNode(moveSourceId, targetParentId, insertIdx);
+
+  if (el.moveDialog?.open) el.moveDialog.close();
+  moveSourceId = null;
+
+  if (moved) {
+    showToast(`Moved “${srcLabel}” to “${tgtLabel}” (⌘Z to undo)`);
+  }
+}
+
+el.moveSearchInput?.addEventListener('input', () => {
+  renderMoveResults();
+});
+
+el.moveSearchInput?.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    if (moveItems.length) {
+      moveIndex = (moveIndex + 1) % moveItems.length;
+      highlightMoveIndex();
+    }
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    if (moveItems.length) {
+      moveIndex = (moveIndex - 1 + moveItems.length) % moveItems.length;
+      highlightMoveIndex();
+    }
+  } else if (e.key === 'Enter') {
+    e.preventDefault();
+    const chosen = moveItems[moveIndex];
+    if (chosen && !chosen.isCurrentParent) {
+      executeMoveNode(chosen.id);
     }
   }
 });
