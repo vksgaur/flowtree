@@ -1784,10 +1784,73 @@ function handleSmartPaste(e, nodeId, input, field = 'text') {
 
   // 3. Multi-line paste -> parse into nested FlowTree bullets!
   if (!plain.includes('\n')) return;
-  const nonEmptyLines = plain.replace(/\r\n/g, '\n').split('\n').filter((l) => l.trim());
-  if (nonEmptyLines.length < 2) return;
 
-  const forest = parseMarkdown(plain);
+  // Strip stray UI icon lines (e.g. ☆, ★, ⋯, ✓) if copied from rendered button chrome
+  let cleanedPlain = plain
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .split('\n')
+    .filter((l) => {
+      const t = l.trim();
+      return !(t && /^[☆★⋯…✓•◦▪]+$/.test(t) && t !== '...');
+    })
+    .join('\n');
+
+  // If pasting HTML copied from FlowTree's own outline DOM (even from older cached tabs),
+  // rebuild clean indented Markdown directly from `.node-text-view` / `.node-note-view` only.
+  if (html && /node-text-view|node-item|node-actions/i.test(html) && typeof DOMParser !== 'undefined') {
+    try {
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      const items = Array.from(doc.querySelectorAll('li.node-item'));
+      if (items.length) {
+        const mdLines = [];
+        for (const li of items) {
+          let depth = 0;
+          let p = li.parentElement;
+          while (p) {
+            if (p.classList?.contains('node-children')) depth += 1;
+            p = p.parentElement;
+          }
+          const row = li.querySelector(':scope > .node-row') || li.firstElementChild;
+          const textEl = row?.querySelector('.node-text-view');
+          const txt = (textEl?.textContent || '').trim();
+          if (!txt) continue;
+          const done = row?.classList?.contains('is-completed');
+          const pad = '  '.repeat(depth);
+          mdLines.push(`${pad}${done ? '- [x] ' : '- '}${txt}`);
+          const noteEl = row?.querySelector('.node-note-view');
+          const noteTxt = (noteEl?.textContent || '').trim();
+          if (noteTxt) {
+            for (const nl of noteTxt.split('\n')) {
+              mdLines.push(`${pad}  > ${nl}`);
+            }
+          }
+        }
+        if (mdLines.length) {
+          cleanedPlain = mdLines.join('\n');
+        }
+      }
+    } catch {
+      // fall back to cleanedPlain
+    }
+  }
+
+  const nonEmptyLines = cleanedPlain.split('\n').filter((l) => l.trim());
+  if (nonEmptyLines.length < 2) {
+    if (nonEmptyLines.length === 1 && cleanedPlain !== plain) {
+      e.preventDefault();
+      const single = nonEmptyLines[0].replace(/^\s*(?:[-*+]|\d+\.)\s+(?:\[[ xX]\]\s+)?/, '').trim();
+      const nextVal = `${input.value.slice(0, start)}${single}${input.value.slice(end)}`;
+      input.value = nextVal;
+      const caret = start + single.length;
+      input.setSelectionRange(caret, caret);
+      store.updateText(nodeId, nextVal);
+      autoResizeTextarea(input);
+    }
+    return;
+  }
+
+  const forest = parseMarkdown(cleanedPlain);
   if (!forest.length) return;
 
   e.preventDefault();
@@ -5066,6 +5129,57 @@ el.addRootItemBtn.addEventListener('click', () => {
   const zoomNode = store.getZoomNode();
   const created = store.insertChild(zoomNode.id, zoomNode.children.length, '');
   if (created) focusNodeField(created.id, 'text', 0);
+});
+
+document.addEventListener('copy', (e) => {
+  if (isShareMode) return;
+  const active = document.activeElement;
+  if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')) return;
+
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || !sel.rangeCount) return;
+  const range = sel.getRangeAt(0);
+
+  // Check if selection spans FlowTree outline nodes (skip single-phrase copies inside one bullet)
+  const inTree = el.treeRoot && !el.treeRoot.hidden && (el.treeRoot.contains(range.startContainer) || el.treeRoot.contains(range.endContainer));
+  if (!inTree) return;
+
+  const allItems = Array.from(el.treeRoot.querySelectorAll('li[data-node-id]'));
+  const selectedIds = allItems
+    .filter((li) => range.intersectsNode(li.querySelector(':scope > .node-row') || li))
+    .map((li) => li.dataset.nodeId)
+    .filter(Boolean);
+
+  if (selectedIds.length <= 1) return;
+
+  const selectedSet = new Set(selectedIds);
+  const depthOf = (id) => {
+    let d = 0;
+    let pid = store.getParentId(id);
+    while (pid && selectedSet.has(pid)) {
+      d += 1;
+      pid = store.getParentId(pid);
+    }
+    return d;
+  };
+
+  const lines = [];
+  for (const id of selectedIds) {
+    const n = store.getNode(id);
+    if (!n) continue;
+    const pad = '  '.repeat(depthOf(id));
+    lines.push(`${pad}${n.completed ? '- [x] ' : '- '}${n.text}`);
+    if (n.note) {
+      for (const nl of n.note.split('\n')) {
+        lines.push(`${pad}  > ${nl}`);
+      }
+    }
+  }
+
+  if (lines.length && e.clipboardData) {
+    e.preventDefault();
+    e.clipboardData.setData('text/plain', lines.join('\n'));
+  }
 });
 
 document.addEventListener('click', (e) => {

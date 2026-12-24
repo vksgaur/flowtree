@@ -1328,12 +1328,30 @@ code {
   opacity: 0;
   transition: opacity 110ms ease;
   flex-shrink: 0;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .node-row:hover .node-actions,
 .node-row:focus-within .node-actions,
 .node-row.menu-open .node-actions {
   opacity: 1;
+}
+
+/* Non-selectable UI chrome so drag-selecting bullets never copies ☆ / ★ / ⋯ / pills */
+.node-controls,
+.node-actions,
+.row-action-btn,
+.child-count-pill,
+.zoom-star-btn,
+.zoom-share-btn,
+.table-row-controls,
+.table-row-actions,
+.table-status-btn,
+.table-empty-dash,
+.share-dot {
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .row-action-btn {
@@ -2064,6 +2082,8 @@ code {
   padding: 0 6px;
   border-radius: 999px;
   font-size: 11px;
+  user-select: none;
+  -webkit-user-select: none;
   font-weight: 600;
   line-height: 1;
   font-variant-numeric: tabular-nums;
