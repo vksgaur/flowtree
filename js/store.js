@@ -1341,7 +1341,13 @@ export class OutlineStore {
    * Builds a clean nodes + edges graph of [[wiki-links]], Concepts, Journal links,
    * uncreated [[concept]] refs, and optionally #tags.
    */
-  buildGraphData({ includeTags = true, includeIsolated = false } = {}) {
+  buildGraphData({
+    includeTags = true,
+    includeIsolated = false,
+    scopeNodeId = null,
+    includeTree = false,
+    depth = 1,
+  } = {}) {
     const nodeMap = new Map(); // graphId -> { id, nodeId?, title, kind, degree, missing? }
     const edgeSet = new Set();
     const edges = [];
@@ -1436,7 +1442,70 @@ export class OutlineStore {
       }
     }
 
-    // 3. Optionally include isolated concept/starred/top-level notes
+    // 3. Local sub-graph mode: scope strictly to `scopeNodeId` + its subtree + N-hop neighbors
+    if (scopeNodeId && scopeNodeId !== this.state.rootId && this.getNode(scopeNodeId)) {
+      const seedIds = new Set();
+      const collectSubtree = (nid) => {
+        const n = this.getNode(nid);
+        if (!n) return;
+        seedIds.add(nid);
+        makeRealNode(n);
+        for (const cid of n.children) {
+          if (includeTree) {
+            const child = this.getNode(cid);
+            if (child) {
+              makeRealNode(child);
+              addEdge(nid, cid, 'tree');
+            }
+          }
+          collectSubtree(cid);
+        }
+      };
+      collectSubtree(scopeNodeId);
+
+      // Build adjacency across all collected edges for BFS expansion
+      const adj = new Map();
+      for (const e of edges) {
+        if (!adj.has(e.source)) adj.set(e.source, new Set());
+        if (!adj.has(e.target)) adj.set(e.target, new Set());
+        adj.get(e.source).add(e.target);
+        adj.get(e.target).add(e.source);
+      }
+
+      const parsedDepth = Number(depth);
+      const maxHops = Math.max(0, Math.min(2, Number.isFinite(parsedDepth) ? parsedDepth : 1));
+      const allowed = new Set(seedIds);
+      let frontier = new Set(seedIds);
+      for (let hop = 0; hop < maxHops; hop += 1) {
+        const nextFrontier = new Set();
+        for (const gid of frontier) {
+          const nbrs = adj.get(gid);
+          if (!nbrs) continue;
+          for (const nb of nbrs) {
+            if (!allowed.has(nb)) {
+              allowed.add(nb);
+              nextFrontier.add(nb);
+            }
+          }
+        }
+        frontier = nextFrontier;
+      }
+
+      // Filter nodes & edges strictly to the allowed neighborhood and recompute degrees
+      const filteredNodes = Array.from(nodeMap.values())
+        .filter((n) => allowed.has(n.id))
+        .map((n) => ({ ...n, degree: 0 }));
+      const filteredMap = new Map(filteredNodes.map((n) => [n.id, n]));
+      const filteredEdges = edges.filter((e) => allowed.has(e.source) && allowed.has(e.target));
+      for (const e of filteredEdges) {
+        if (filteredMap.has(e.source)) filteredMap.get(e.source).degree += 1;
+        if (filteredMap.has(e.target)) filteredMap.get(e.target).degree += 1;
+      }
+
+      return { nodes: filteredNodes, edges: filteredEdges };
+    }
+
+    // 4. Global mode: optionally include isolated concept/starred/top-level notes
     if (includeIsolated) {
       for (const node of Object.values(this.state.nodes)) {
         if (node.id === this.state.rootId) continue;

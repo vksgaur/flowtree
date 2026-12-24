@@ -15,8 +15,9 @@ function readThemePalette() {
     tag: v('--text-mention', isDark ? '#d2a8ff' : '#6d28d9'),
     journal: v('--star-color', isDark ? '#f0b14b' : '#d98218'),
     note: isDark ? '#959ca8' : '#596068',
-    edgeWiki: isDark ? 'rgba(123, 163, 255, 0.28)' : 'rgba(59, 99, 214, 0.22)',
-    edgeTag: isDark ? 'rgba(210, 168, 255, 0.22)' : 'rgba(109, 40, 217, 0.16)',
+    edgeWiki: isDark ? 'rgba(123, 163, 255, 0.32)' : 'rgba(59, 99, 214, 0.28)',
+    edgeTag: isDark ? 'rgba(210, 168, 255, 0.26)' : 'rgba(109, 40, 217, 0.2)',
+    edgeTree: isDark ? 'rgba(148, 163, 184, 0.32)' : 'rgba(100, 116, 139, 0.28)',
     edgeActive: v('--accent', isDark ? '#7ba3ff' : '#3b63d6'),
     labelBg: isDark ? 'rgba(20, 21, 24, 0.88)' : 'rgba(255, 255, 255, 0.92)',
     labelBorder: isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(15, 23, 42, 0.08)',
@@ -417,8 +418,13 @@ export class ConceptGraph {
       ctx.beginPath();
       ctx.moveTo(a.x, a.y);
       ctx.lineTo(b.x, b.y);
+      if (e.kind === 'tree') {
+        ctx.setLineDash([4, 4]);
+      } else {
+        ctx.setLineDash([]);
+      }
       if (isHoverEdge) {
-        ctx.strokeStyle = e.kind === 'tag' ? p.tag : p.edgeActive;
+        ctx.strokeStyle = e.kind === 'tag' ? p.tag : e.kind === 'tree' ? p.note : p.edgeActive;
         ctx.lineWidth = 2.0 / Math.max(this.scale, 0.55);
         ctx.globalAlpha = 0.92;
       } else if (isSearchEdge) {
@@ -426,12 +432,13 @@ export class ConceptGraph {
         ctx.lineWidth = 1.6 / Math.max(this.scale, 0.55);
         ctx.globalAlpha = 0.75;
       } else {
-        ctx.strokeStyle = e.kind === 'tag' ? p.edgeTag : p.edgeWiki;
-        ctx.lineWidth = 1.1 / Math.max(this.scale, 0.55);
+        ctx.strokeStyle = e.kind === 'tag' ? p.edgeTag : e.kind === 'tree' ? p.edgeTree : p.edgeWiki;
+        ctx.lineWidth = e.kind === 'tree' ? 1.2 / Math.max(this.scale, 0.55) : 1.15 / Math.max(this.scale, 0.55);
         ctx.globalAlpha = isDimmed ? 0.08 : 1;
       }
       ctx.stroke();
     }
+    ctx.setLineDash([]);
 
     // --- 2. Draw nodes in world space ---
     ctx.globalAlpha = 1;

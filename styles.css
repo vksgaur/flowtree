@@ -2462,6 +2462,30 @@ code {
   cursor: pointer;
 }
 
+.graph-scope-switch {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--bg-canvas);
+}
+
+.graph-depth-select {
+  height: 28px;
+  padding: 0 6px;
+  font-size: 12px;
+}
+
+.legend-line-tree {
+  display: inline-block;
+  width: 14px;
+  height: 0;
+  border-top: 2px dashed var(--text-muted);
+  margin-right: 4px;
+  vertical-align: middle;
+}
+
 .graph-dialog[open] {
   display: flex;
 }

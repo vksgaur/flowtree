@@ -21,7 +21,7 @@ A fast, minimalist, local-first personal outliner inspired by Workflowy. Zero bu
 - **Reading Density Toggle (`Aa`)** — cycle between `Compact`, `Default`, and `Comfortable` layouts
 - **Inline Tables** — paste tabular data directly from Excel, Google Sheets, Notion, CSV, or Markdown pipe tables into any bullet or note (or type `/table`) to insert a real, directly editable inline table with `+ Row`, `+ Col`, `Copy`, `Raw`, and `Delete` controls; works seamlessly with Undo/Redo, GitHub Sync, PDF export, and page sharing
 - **Quick Capture (`⇧⌘Space` or floating `+`)** — capture fleeting thoughts straight to `Today`, `Inbox`, or the current page without losing your place
-- **Interactive Concept Graph (`Graph` / `⌘G`)** — live force-directed map of your `[[Concepts]]`, uncreated references, `Journal` notes, and `#tags` with hover highlights, search, pan/zoom, node dragging, and click-to-open
+- **Interactive Concept Graph & Local Sub-Graph (`Graph` / `⌘G`)** — live force-directed map with collision avoidance, non-overlapping pill labels, auto fit-to-view, spacing slider, and a **`This page` / `All notes`** toggle so you can focus strictly on the current page's structure, links, and 0–2 hop neighbors without clutter
 - **Focus / Zen Mode (`⇧⌘F`)**, **Browser Back/Forward & Bookmarkable Links (`#node=id`)**, **Copy link to bullet**, **Offline Service Worker (`sw.js`)**, and **Clean Print / PDF Styling**
 - **Instant search & tag filtering** with match highlighting and ancestor context preserved
 - **Quick Jump / Command Palette** (`⌘/Ctrl+K`) to jump to any bullet or run workspace commands

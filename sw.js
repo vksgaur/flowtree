@@ -2,7 +2,7 @@
 // Caches the static app shell for instant offline loading.
 // Never caches GitHub API sync requests.
 
-const CACHE_NAME = 'flowtree-v15';
+const CACHE_NAME = 'flowtree-v16';
 const APP_SHELL = [
   './',
   './index.html',

@@ -178,11 +178,19 @@ const el = {
   captureNoteInput: document.getElementById('capture-note-input'),
   graphDialog: document.getElementById('graph-dialog'),
   graphCanvas: document.getElementById('graph-canvas'),
+  graphTitle: document.getElementById('graph-title'),
   graphStats: document.getElementById('graph-stats'),
   graphEmpty: document.getElementById('graph-empty'),
+  graphScopeLocal: document.getElementById('graph-scope-local'),
+  graphScopeGlobal: document.getElementById('graph-scope-global'),
+  graphTreeLabel: document.getElementById('graph-tree-label'),
+  graphTreeToggle: document.getElementById('graph-tree-toggle'),
+  graphDepthSelect: document.getElementById('graph-depth-select'),
   graphSearchInput: document.getElementById('graph-search-input'),
   graphTagsToggle: document.getElementById('graph-tags-toggle'),
+  graphIsolatedLabel: document.getElementById('graph-isolated-label'),
   graphIsolatedToggle: document.getElementById('graph-isolated-toggle'),
+  graphLegendTree: document.getElementById('graph-legend-tree'),
   graphSpacingInput: document.getElementById('graph-spacing-input'),
   graphZoomIn: document.getElementById('graph-zoom-in'),
   graphZoomOut: document.getElementById('graph-zoom-out'),
@@ -250,6 +258,7 @@ let tagPickerState = null; // { textarea, nodeId, field, startIdx, query, items,
 let isZenMode = false;
 let suppressHistoryPush = false;
 let graphInstance = null;
+let graphScope = 'global'; // 'local' | 'global'
 let formatBarTarget = null; // { textarea, nodeId, field }
 let shareNodeId = null;
 let shareCurrentResult = null;
@@ -2038,6 +2047,21 @@ function renderZoomHeader() {
     titleRow.appendChild(starBtn);
   }
 
+  if (!isRoot) {
+    const graphBtn = document.createElement('button');
+    graphBtn.type = 'button';
+    graphBtn.className = 'zoom-share-btn';
+    graphBtn.title = 'Open sub-graph for this page';
+    graphBtn.setAttribute('aria-label', 'Open sub-graph for this page');
+    graphBtn.appendChild(createSmallIcon('M6 18a3 3 0 1 0 0 .01M18 6a3 3 0 1 0 0 .01M18 18a3 3 0 1 0 0 .01M8.5 16.5l7-8M9 18h6'));
+    const gLabel = document.createElement('span');
+    gLabel.className = 'zoom-share-label';
+    gLabel.textContent = 'Graph';
+    graphBtn.appendChild(gLabel);
+    graphBtn.addEventListener('click', () => openConceptGraph({ scope: 'local' }));
+    titleRow.appendChild(graphBtn);
+  }
+
   const shareBtn = document.createElement('button');
   shareBtn.type = 'button';
   shareBtn.className = 'zoom-share-btn';
@@ -3495,9 +3519,15 @@ function getPaletteCommands() {
     },
     {
       group: 'Actions',
-      title: 'Open Concept Graph',
-      sub: 'Visualize [[wiki-links]] & #tags (⌘G)',
-      run: () => openConceptGraph(),
+      title: 'Open Concept Graph (All notes)',
+      sub: 'Visualize [[wiki-links]] & #tags across your outline (⌘G)',
+      run: () => openConceptGraph({ scope: 'global' }),
+    },
+    {
+      group: 'Actions',
+      title: 'Open Sub-Graph for this page',
+      sub: 'Visualize only the current page, its structure & nearby links',
+      run: () => openConceptGraph({ scope: 'local' }),
     },
     {
       group: 'Actions',
@@ -5130,11 +5160,44 @@ el.captureForm.addEventListener('submit', (e) => {
 // Concept Graph Dialog (⌘G / Sidebar Graph Button)
 // ==========================================================================
 
+function updateGraphScopeUI() {
+  const isZoomed = store.state.zoomId !== store.state.rootId;
+  if (graphScope === 'local' && !isZoomed) {
+    graphScope = 'global';
+  }
+  const isLocal = graphScope === 'local' && isZoomed;
+  const zoomNode = store.getZoomNode();
+  const pageTitle = plainPreview(zoomNode?.text) || 'Current page';
+
+  if (el.graphTitle) {
+    el.graphTitle.textContent = isLocal ? `Sub-Graph · ${pageTitle}` : 'Concept Graph';
+  }
+  if (el.graphScopeLocal) {
+    el.graphScopeLocal.classList.toggle('active', isLocal);
+    el.graphScopeLocal.disabled = !isZoomed;
+    el.graphScopeLocal.title = isZoomed
+      ? `Show sub-graph for “${pageTitle}”`
+      : 'Zoom into any page to view its local sub-graph';
+  }
+  if (el.graphScopeGlobal) {
+    el.graphScopeGlobal.classList.toggle('active', !isLocal);
+  }
+  if (el.graphTreeLabel) el.graphTreeLabel.hidden = !isLocal;
+  if (el.graphDepthSelect) el.graphDepthSelect.hidden = !isLocal;
+  if (el.graphIsolatedLabel) el.graphIsolatedLabel.hidden = isLocal;
+  if (el.graphLegendTree) el.graphLegendTree.hidden = !isLocal || !el.graphTreeToggle?.checked;
+}
+
 function refreshGraphData() {
   if (!graphInstance) return;
+  updateGraphScopeUI();
+  const isLocal = graphScope === 'local' && store.state.zoomId !== store.state.rootId;
   const data = store.buildGraphData({
     includeTags: el.graphTagsToggle.checked,
     includeIsolated: el.graphIsolatedToggle.checked,
+    scopeNodeId: isLocal ? store.state.zoomId : null,
+    includeTree: isLocal && Boolean(el.graphTreeToggle?.checked),
+    depth: Number(el.graphDepthSelect?.value ?? 1),
   });
   el.graphStats.textContent = `${data.nodes.length} node${data.nodes.length === 1 ? '' : 's'} · ${data.edges.length} link${data.edges.length === 1 ? '' : 's'}`;
   el.graphEmpty.hidden = data.nodes.length > 0;
@@ -5142,7 +5205,16 @@ function refreshGraphData() {
   graphInstance.setSearch(el.graphSearchInput.value);
 }
 
-function openConceptGraph() {
+function openConceptGraph({ scope = null } = {}) {
+  const isZoomed = store.state.zoomId !== store.state.rootId;
+  if (scope === 'local' && isZoomed) {
+    graphScope = 'local';
+  } else if (scope === 'global') {
+    graphScope = 'global';
+  } else {
+    // Smart default: local sub-graph when inside a page, full graph on Home
+    graphScope = isZoomed ? 'local' : 'global';
+  }
   openDialog(el.graphDialog);
   if (!graphInstance) {
     graphInstance = new ConceptGraph(el.graphCanvas, {
@@ -5181,6 +5253,17 @@ el.graphDialog.addEventListener('close', () => {
   if (graphInstance) graphInstance.stop();
 });
 
+el.graphScopeLocal?.addEventListener('click', () => {
+  if (store.state.zoomId === store.state.rootId) return;
+  graphScope = 'local';
+  refreshGraphData();
+});
+el.graphScopeGlobal?.addEventListener('click', () => {
+  graphScope = 'global';
+  refreshGraphData();
+});
+el.graphTreeToggle?.addEventListener('change', refreshGraphData);
+el.graphDepthSelect?.addEventListener('change', refreshGraphData);
 el.graphTagsToggle.addEventListener('change', refreshGraphData);
 el.graphIsolatedToggle.addEventListener('change', refreshGraphData);
 el.graphSearchInput.addEventListener('input', () => {
