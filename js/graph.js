@@ -27,8 +27,33 @@ function readThemePalette() {
 }
 
 function nodeRadius(node) {
-  const base = node.kind === 'concept' ? 8.5 : node.kind === 'tag' ? 6.5 : 6;
-  return base + Math.min(Math.sqrt(node.degree || 0) * 2.4, 9);
+  const base = node.kind === 'concept' ? 8.5 : node.kind === 'tag' ? 6.5 : node.hasChildren ? 7.5 : 5.5;
+  return base + Math.min(Math.sqrt(node.degree || 0) * 2.2, 8.5);
+}
+
+function drawArrowHead(ctx, fromX, fromY, toX, toY, targetRadius, color, alpha, scale) {
+  const dx = toX - fromX;
+  const dy = toY - fromY;
+  const dist = Math.sqrt(dx * dx + dy * dy);
+  if (dist < targetRadius + 8) return;
+  const ux = dx / dist;
+  const uy = dy / dist;
+  const tipX = toX - ux * (targetRadius + 3);
+  const tipY = toY - uy * (targetRadius + 3);
+  const len = Math.max(6.5, 8 / Math.max(scale, 0.55));
+  const spread = len * 0.58;
+
+  ctx.save();
+  ctx.setLineDash([]);
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(tipX, tipY);
+  ctx.lineTo(tipX - ux * len - uy * spread, tipY - uy * len + ux * spread);
+  ctx.lineTo(tipX - ux * len + uy * spread, tipY - uy * len - ux * spread);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
 }
 
 function truncateLabel(text, max = 20) {
@@ -423,20 +448,35 @@ export class ConceptGraph {
       } else {
         ctx.setLineDash([]);
       }
+      let strokeColor = e.kind === 'tag' ? p.edgeTag : e.kind === 'tree' ? p.edgeTree : p.edgeWiki;
+      let strokeAlpha = isDimmed ? 0.08 : 1;
       if (isHoverEdge) {
-        ctx.strokeStyle = e.kind === 'tag' ? p.tag : e.kind === 'tree' ? p.note : p.edgeActive;
+        strokeColor = e.kind === 'tag' ? p.tag : e.kind === 'tree' ? p.note : p.edgeActive;
+        ctx.strokeStyle = strokeColor;
         ctx.lineWidth = 2.0 / Math.max(this.scale, 0.55);
-        ctx.globalAlpha = 0.92;
+        strokeAlpha = 0.92;
       } else if (isSearchEdge) {
-        ctx.strokeStyle = p.edgeActive;
+        strokeColor = p.edgeActive;
+        ctx.strokeStyle = strokeColor;
         ctx.lineWidth = 1.6 / Math.max(this.scale, 0.55);
-        ctx.globalAlpha = 0.75;
+        strokeAlpha = 0.75;
       } else {
-        ctx.strokeStyle = e.kind === 'tag' ? p.edgeTag : e.kind === 'tree' ? p.edgeTree : p.edgeWiki;
-        ctx.lineWidth = e.kind === 'tree' ? 1.2 / Math.max(this.scale, 0.55) : 1.15 / Math.max(this.scale, 0.55);
-        ctx.globalAlpha = isDimmed ? 0.08 : 1;
+        ctx.strokeStyle = strokeColor;
+        ctx.lineWidth = e.kind === 'tree' ? 1.25 / Math.max(this.scale, 0.55) : 1.15 / Math.max(this.scale, 0.55);
       }
+      ctx.globalAlpha = strokeAlpha;
       ctx.stroke();
+
+      // Directional arrowhead on hierarchy links (parent -> child)
+      if (e.kind === 'tree') {
+        const rb = nodeRadius(b);
+        const arrowColor = isHoverEdge
+          ? strokeColor
+          : p.isDark
+            ? 'rgba(148, 163, 184, 0.65)'
+            : 'rgba(71, 85, 105, 0.58)';
+        drawArrowHead(ctx, a.x, a.y, b.x, b.y, rb, arrowColor, isDimmed ? 0.08 : isHoverEdge ? 0.95 : 0.85, this.scale);
+      }
     }
     ctx.setLineDash([]);
 
@@ -450,11 +490,19 @@ export class ConceptGraph {
 
       ctx.globalAlpha = hi ? 1 : 0.12;
 
+      // Soft outer halo for currently zoomed or hovered node
       if (isHovered || isCurrent) {
         ctx.beginPath();
-        ctx.arc(n.x, n.y, r + 5.5, 0, Math.PI * 2);
+        ctx.arc(n.x, n.y, r + 6, 0, Math.PI * 2);
         ctx.fillStyle = p.isDark ? 'rgba(123, 163, 255, 0.24)' : 'rgba(59, 99, 214, 0.16)';
         ctx.fill();
+      } else if (n.hasChildren && !n.missing && n.kind !== 'tag') {
+        // FlowTree-style subtle outer ring distinguishing parent containers from leaf bullets
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, r + 3.2, 0, Math.PI * 2);
+        ctx.strokeStyle = p.isDark ? 'rgba(226, 232, 240, 0.28)' : 'rgba(71, 85, 105, 0.24)';
+        ctx.lineWidth = 1.25 / Math.max(this.scale, 0.6);
+        ctx.stroke();
       }
 
       ctx.beginPath();

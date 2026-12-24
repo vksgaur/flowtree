@@ -5238,10 +5238,23 @@ function openConceptGraph({ scope = null } = {}) {
           el.graphHoverInfo.textContent = 'Click any node to open · Drag to rearrange · Scroll to zoom';
           return;
         }
-        const suffix = node.missing
-          ? 'uncreated — click to create blank concept'
-          : `${node.degree} connection${node.degree === 1 ? '' : 's'}`;
-        el.graphHoverInfo.textContent = `${node.title} · ${suffix}`;
+        const parts = [];
+        if (node.missing) {
+          parts.push('uncreated — click to create blank concept');
+        } else if (node.kind === 'tag') {
+          parts.push(`tag · ${node.degree} connection${node.degree === 1 ? '' : 's'}`);
+        } else {
+          if (node.hasChildren) {
+            parts.push(`Parent (${node.childCount} child${node.childCount === 1 ? '' : 'ren'})`);
+          } else {
+            parts.push('Leaf note');
+          }
+          if (node.parentTitle) {
+            parts.push(`in “${node.parentTitle}”`);
+          }
+          parts.push(`${node.degree} connection${node.degree === 1 ? '' : 's'}`);
+        }
+        el.graphHoverInfo.textContent = `${node.title} · ${parts.join(' · ')}`;
       },
     });
   }

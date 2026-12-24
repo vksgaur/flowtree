@@ -1382,6 +1382,7 @@ export class OutlineStore {
 
     const makeRealNode = (node) => {
       const parentId = this.getParentId(node.id);
+      const parentNode = parentId && parentId !== this.state.rootId ? this.getNode(parentId) : null;
       let kind = 'note';
       if (conceptsFolder && parentId === conceptsFolder.id) kind = 'concept';
       else if (journalFolder && parentId === journalFolder.id) kind = 'journal';
@@ -1390,6 +1391,9 @@ export class OutlineStore {
         title: plainPreview(node.text) || 'Untitled',
         kind,
         missing: false,
+        hasChildren: node.children.length > 0,
+        childCount: node.children.length,
+        parentTitle: parentNode ? plainPreview(parentNode.text) || 'Untitled' : 'Home',
       });
     };
 
