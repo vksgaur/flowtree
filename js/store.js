@@ -624,6 +624,136 @@ export class OutlineStore {
     return true;
   }
 
+  /**
+   * Filters a list of node IDs down to top-level roots (drops any ID whose ancestor is also in the set).
+   */
+  filterTopLevelIds(ids) {
+    const idSet = new Set(Array.from(ids || []).filter((id) => id && id !== this.state.rootId && this.state.nodes[id]));
+    const top = [];
+    for (const id of idSet) {
+      let hasSelectedAncestor = false;
+      let pid = this.getParentId(id);
+      const guard = new Set();
+      while (pid && !guard.has(pid)) {
+        if (idSet.has(pid)) {
+          hasSelectedAncestor = true;
+          break;
+        }
+        guard.add(pid);
+        pid = this.getParentId(pid);
+      }
+      if (!hasSelectedAncestor) top.push(id);
+    }
+    return top;
+  }
+
+  deleteSubtrees(ids) {
+    const targets = this.filterTopLevelIds(ids);
+    if (!targets.length) return 0;
+
+    const now = Date.now();
+    this.pushUndo();
+
+    const removeRecursive = (nid) => {
+      const n = this.state.nodes[nid];
+      if (!n) return;
+      for (const cid of n.children) removeRecursive(cid);
+      delete this.state.nodes[nid];
+      this.parentMap.delete(nid);
+      this.recordDeleted(nid, now);
+    };
+
+    let count = 0;
+    for (const id of targets) {
+      const parent = this.getParent(id);
+      if (!parent) continue;
+      const idx = parent.children.indexOf(id);
+      if (idx !== -1) {
+        parent.children.splice(idx, 1);
+        parent.updatedAt = now;
+      }
+      removeRecursive(id);
+      count += 1;
+    }
+
+    if (!this.state.nodes[this.state.zoomId]) {
+      this.state.zoomId = this.state.rootId;
+    }
+    if (count > 0) this.emit({ type: 'delete-many' });
+    return count;
+  }
+
+  setCompletedMany(ids, completed) {
+    const valid = Array.from(ids || []).filter((id) => id && id !== this.state.rootId && this.state.nodes[id]);
+    if (!valid.length) return 0;
+    const now = Date.now();
+    let changed = 0;
+    for (const id of valid) {
+      const n = this.state.nodes[id];
+      if (Boolean(n.completed) !== Boolean(completed)) changed += 1;
+    }
+    if (!changed) return 0;
+    this.pushUndo();
+    for (const id of valid) {
+      const n = this.state.nodes[id];
+      if (Boolean(n.completed) !== Boolean(completed)) {
+        n.completed = Boolean(completed);
+        n.updatedAt = now;
+      }
+    }
+    this.emit({ type: 'complete-many' });
+    return changed;
+  }
+
+  moveNodes(ids, targetParentId, targetIndex) {
+    const targetParent = this.getNode(targetParentId);
+    if (!targetParent) return 0;
+    const topIds = this.filterTopLevelIds(ids).filter(
+      (id) => id !== targetParentId && !this.isAncestor(id, targetParentId)
+    );
+    if (!topIds.length) return 0;
+
+    // Preserve visual tree order by sorting siblings/nodes loosely using DFS order from root
+    const order = new Map();
+    let seq = 0;
+    const walk = (nid) => {
+      const n = this.state.nodes[nid];
+      if (!n) return;
+      order.set(nid, seq++);
+      for (const cid of n.children) walk(cid);
+    };
+    walk(this.state.rootId);
+    topIds.sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0));
+
+    const now = Date.now();
+    this.pushUndo();
+
+    let insertIdx = Math.max(0, Math.min(targetIndex, targetParent.children.length));
+    let moved = 0;
+    for (const srcId of topIds) {
+      const oldParent = this.getParent(srcId);
+      if (!oldParent) continue;
+      const oldIdx = oldParent.children.indexOf(srcId);
+      if (oldIdx === -1) continue;
+      oldParent.children.splice(oldIdx, 1);
+      oldParent.updatedAt = now;
+      if (oldParent.id === targetParent.id && oldIdx < insertIdx) {
+        insertIdx -= 1;
+      }
+      targetParent.children.splice(insertIdx, 0, srcId);
+      insertIdx += 1;
+      this.parentMap.set(srcId, targetParent.id);
+      moved += 1;
+    }
+
+    if (moved > 0) {
+      targetParent.collapsed = false;
+      targetParent.updatedAt = now;
+      this.emit({ type: 'move-many' });
+    }
+    return moved;
+  }
+
   mergeWithPrevious(id, prevId) {
     const node = this.getNode(id);
     const prev = this.getNode(prevId);

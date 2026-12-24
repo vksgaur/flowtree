@@ -260,6 +260,7 @@
     <div class="menu-sep"></div>
     <button role="menuitem" data-menu="zoom" type="button">Zoom in <kbd>⌘]</kbd></button>
     <button role="menuitem" data-menu="move" type="button">Move to…</button>
+    <button role="menuitem" data-menu="select" type="button" id="menu-select-label">Select</button>
     <button role="menuitem" data-menu="duplicate" type="button">Duplicate</button>
     <button role="menuitem" data-menu="copy-md" type="button">Copy as Markdown</button>
     <button role="menuitem" data-menu="copy-link" type="button">Copy link to bullet</button>
@@ -297,6 +298,17 @@
   <button id="quick-capture-fab" class="quick-capture-fab" type="button" title="Quick capture (⇧⌘Space)" aria-label="Quick capture thought">
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
   </button>
+
+  <!-- Floating Bulk Action Bar (shown when 1+ bullets are multi-selected) -->
+  <div id="bulk-bar" class="bulk-bar" role="toolbar" aria-label="Bulk actions for selected bullets" hidden>
+    <span id="bulk-count" class="bulk-count">0 selected</span>
+    <span class="bulk-sep" aria-hidden="true"></span>
+    <button id="bulk-select-all-btn" class="bulk-btn" type="button" title="Select all visible items">All</button>
+    <button id="bulk-complete-btn" class="bulk-btn" type="button" title="Mark selected complete">✓ Done</button>
+    <button id="bulk-move-btn" class="bulk-btn" type="button" title="Move selected to another node">Move to…</button>
+    <button id="bulk-delete-btn" class="bulk-btn is-danger" type="button" title="Delete selected (Delete / Backspace)">Delete</button>
+    <button id="bulk-clear-btn" class="bulk-close-btn" type="button" title="Clear selection (Esc)" aria-label="Clear selection">×</button>
+  </div>
 
   <!-- Quick Capture Dialog -->
   <dialog id="capture-dialog" class="dialog capture-dialog" aria-labelledby="capture-title">

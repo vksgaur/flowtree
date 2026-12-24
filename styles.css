@@ -4392,6 +4392,121 @@ button.share-dot:hover {
   font-weight: 500;
 }
 
+/* ==========================================================================
+   Multi-Select & Floating Bulk Action Bar
+   ========================================================================== */
+
+.node-row.is-bulk-selected {
+  background: var(--bg-active) !important;
+  box-shadow: inset 3px 0 0 var(--accent);
+  border-radius: 5px;
+  padding-right: 6px;
+}
+
+.node-row.is-bulk-selected .bullet-dot,
+.table-row.is-bulk-selected .bullet-dot {
+  background: var(--accent) !important;
+  transform: scale(1.25);
+  box-shadow: 0 0 0 3px var(--bullet-halo-hover);
+}
+
+.table-row.is-bulk-selected td {
+  background: var(--bg-active) !important;
+}
+
+.table-row.is-bulk-selected td:first-child {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.bulk-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 22px;
+  transform: translateX(-50%);
+  z-index: 65;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px 6px 14px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-dialog);
+  max-width: calc(100vw - 24px);
+  overflow-x: auto;
+  white-space: nowrap;
+}
+
+.bulk-count {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.bulk-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--border-subtle);
+  margin: 0 2px;
+  flex-shrink: 0;
+}
+
+.bulk-btn {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--text-primary);
+  background: transparent;
+  transition: background 110ms ease, color 110ms ease;
+  flex-shrink: 0;
+}
+
+.bulk-btn:hover {
+  background: var(--bg-hover);
+}
+
+.bulk-btn.is-danger {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.bulk-btn.is-danger:hover {
+  background: var(--danger-bg);
+}
+
+.bulk-close-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  line-height: 1;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.bulk-close-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+@media print {
+  .bulk-bar {
+    display: none !important;
+  }
+}
+
+@media (max-width: 768px) {
+  .bulk-bar {
+    bottom: 62px;
+  }
+}
+
 @media (max-width: 768px) {
   .move-dialog-hint {
     display: none;

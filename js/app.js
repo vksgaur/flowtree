@@ -124,7 +124,15 @@ const el = {
   nodeMenu: document.getElementById('node-menu'),
   menuStarLabel: document.getElementById('menu-star-label'),
   menuCompleteLabel: document.getElementById('menu-complete-label'),
+  menuSelectLabel: document.getElementById('menu-select-label'),
   formatBar: document.getElementById('format-bar'),
+  bulkBar: document.getElementById('bulk-bar'),
+  bulkCount: document.getElementById('bulk-count'),
+  bulkSelectAllBtn: document.getElementById('bulk-select-all-btn'),
+  bulkCompleteBtn: document.getElementById('bulk-complete-btn'),
+  bulkMoveBtn: document.getElementById('bulk-move-btn'),
+  bulkDeleteBtn: document.getElementById('bulk-delete-btn'),
+  bulkClearBtn: document.getElementById('bulk-clear-btn'),
 
   paletteDialog: document.getElementById('palette-dialog'),
   paletteInput: document.getElementById('palette-input'),
@@ -225,8 +233,11 @@ let sidebarRefreshTimer = null;
 let paletteIndex = 0;
 let paletteItems = [];
 let moveSourceId = null;
+let moveSourceIds = null; // Array when bulk-moving multiple selected nodes
 let moveItems = [];
 let moveIndex = 0;
+const selectedNodeIds = new Set();
+let lastSelectedNodeId = null;
 let syncInFlight = false;
 let syncStatusKind = 'idle'; // 'idle' | 'syncing' | 'synced' | 'dirty' | 'offline' | 'error'
 let syncErrorText = '';
@@ -618,6 +629,10 @@ function updateSyncUI() {
 }
 
 function renderAll() {
+  // Prune any selected IDs that no longer exist (e.g., after delete/undo/sync)
+  for (const id of Array.from(selectedNodeIds)) {
+    if (!store.getNode(id) || id === store.state.rootId) selectedNodeIds.delete(id);
+  }
   applyTheme();
   applyDensity();
   applyLayout();
@@ -626,8 +641,73 @@ function renderAll() {
   renderTree();
   renderBacklinks();
   renderSidebar();
+  updateBulkBar();
   updateUndoRedoButtons();
   updateSyncUI();
+}
+
+function updateBulkBar() {
+  if (!el.bulkBar) return;
+  const count = selectedNodeIds.size;
+  el.bulkBar.hidden = count === 0;
+  if (count > 0) {
+    el.bulkCount.textContent = `${count} selected`;
+    el.bulkCompleteBtn.title = `Mark ${count} selected item${count === 1 ? '' : 's'} complete`;
+  }
+}
+
+function syncSelectionVisuals() {
+  for (const row of el.treeRoot.querySelectorAll('.node-row')) {
+    const id = row.closest('li[data-node-id]')?.dataset.nodeId;
+    row.classList.toggle('is-bulk-selected', Boolean(id && selectedNodeIds.has(id)));
+  }
+  if (el.tableBody) {
+    for (const tr of el.tableBody.querySelectorAll('tr[data-node-id]')) {
+      tr.classList.toggle('is-bulk-selected', selectedNodeIds.has(tr.dataset.nodeId));
+    }
+  }
+  updateBulkBar();
+}
+
+function clearSelection() {
+  if (selectedNodeIds.size === 0) return;
+  selectedNodeIds.clear();
+  lastSelectedNodeId = null;
+  syncSelectionVisuals();
+}
+
+function toggleNodeSelection(nodeId, { shiftKey = false } = {}) {
+  if (!nodeId || nodeId === store.state.rootId || !store.getNode(nodeId)) return;
+  if (shiftKey && lastSelectedNodeId) {
+    const order = getRenderedNodeOrder();
+    const a = order.indexOf(lastSelectedNodeId);
+    const b = order.indexOf(nodeId);
+    if (a !== -1 && b !== -1) {
+      const [start, end] = a < b ? [a, b] : [b, a];
+      for (let i = start; i <= end; i += 1) {
+        selectedNodeIds.add(order[i]);
+      }
+      lastSelectedNodeId = nodeId;
+      syncSelectionVisuals();
+      return;
+    }
+  }
+  if (selectedNodeIds.has(nodeId)) {
+    selectedNodeIds.delete(nodeId);
+  } else {
+    selectedNodeIds.add(nodeId);
+  }
+  lastSelectedNodeId = nodeId;
+  syncSelectionVisuals();
+}
+
+function handleBulletClick(e, nodeId) {
+  e.stopPropagation();
+  if (e.metaKey || e.ctrlKey || e.shiftKey || selectedNodeIds.size > 0) {
+    toggleNodeSelection(nodeId, { shiftKey: e.shiftKey });
+    return;
+  }
+  store.setZoom(nodeId);
 }
 
 function handleWikiLinkClick(title) {
@@ -2272,6 +2352,7 @@ function buildTableRowElement(nodeId, node, depth, hasChildren, isCollapsed, sea
   tr.className = `table-row is-depth-${Math.min(depth, 6)}`;
   tr.dataset.nodeId = nodeId;
   if (node.completed) tr.classList.add('is-completed');
+  if (selectedNodeIds.has(nodeId)) tr.classList.add('is-bulk-selected');
   const hlColor = node.highlightColor || (node.highlighted ? 'yellow' : '');
   if (hlColor) tr.classList.add(`is-hl-${hlColor}`);
   if (search?.directHits.has(nodeId)) tr.classList.add('is-search-match');
@@ -2322,10 +2403,7 @@ function buildTableRowElement(nodeId, node, depth, hasChildren, isCollapsed, sea
   const dot = document.createElement('span');
   dot.className = 'bullet-dot';
   bulletBtn.appendChild(dot);
-  bulletBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    store.setZoom(nodeId);
-  });
+  bulletBtn.addEventListener('click', (e) => handleBulletClick(e, nodeId));
 
   controls.append(toggleBtn, bulletBtn);
 
@@ -2614,6 +2692,7 @@ function buildNodeElement(nodeId, hideCompleted, search) {
   const row = document.createElement('div');
   row.className = 'node-row';
   if (node.completed) row.classList.add('is-completed');
+  if (selectedNodeIds.has(nodeId)) row.classList.add('is-bulk-selected');
   const hlColor = node.highlightColor || (node.highlighted ? 'yellow' : '');
   if (hlColor) row.classList.add(`is-hl-${hlColor}`);
   if (search?.directHits.has(nodeId)) row.classList.add('is-search-match');
@@ -2659,10 +2738,7 @@ function buildNodeElement(nodeId, hideCompleted, search) {
   dot.className = 'bullet-dot';
   bulletBtn.appendChild(dot);
 
-  bulletBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    store.setZoom(nodeId);
-  });
+  bulletBtn.addEventListener('click', (e) => handleBulletClick(e, nodeId));
 
   bulletBtn.addEventListener('dragstart', (e) => {
     dragSourceId = nodeId;
@@ -3255,6 +3331,9 @@ function openNodeMenu(nodeId, anchorEl, coords = null) {
   menuNodeId = nodeId;
   el.menuStarLabel.textContent = node.starred ? 'Unstar item' : 'Star item';
   el.menuCompleteLabel.textContent = node.completed ? 'Uncheck item' : 'Mark complete / strike off';
+  if (el.menuSelectLabel) {
+    el.menuSelectLabel.textContent = selectedNodeIds.has(nodeId) ? 'Deselect' : 'Select';
+  }
   const currentHl = node.highlightColor || (node.highlighted ? 'yellow' : '');
   for (const sw of el.nodeMenu.querySelectorAll('.hl-swatch')) {
     sw.classList.toggle('is-active', sw.dataset.hlColor === currentHl && currentHl !== '');
@@ -3316,6 +3395,9 @@ el.nodeMenu.addEventListener('click', async (e) => {
       break;
     case 'move':
       openMoveDialog(id);
+      break;
+    case 'select':
+      toggleNodeSelection(id);
       break;
     case 'star':
       store.toggleStar(id);
@@ -3656,8 +3738,23 @@ el.paletteInput.addEventListener('keydown', (e) => {
 // Move Node To… Picker Dialog
 // ==========================================================================
 
-function openMoveDialog(sourceId) {
+function openMoveDialog(sourceId, bulkIds = null) {
   if (!el.moveDialog) return;
+
+  if (Array.isArray(bulkIds) && bulkIds.length > 0) {
+    moveSourceIds = store.filterTopLevelIds(bulkIds);
+    if (!moveSourceIds.length) return;
+    moveSourceId = moveSourceIds[0];
+    moveIndex = 0;
+    el.moveDialogTitle.textContent = `Move ${moveSourceIds.length} selected item${moveSourceIds.length === 1 ? '' : 's'} to…`;
+    el.moveSearchInput.value = '';
+    renderMoveResults();
+    if (!el.moveDialog.open) el.moveDialog.showModal();
+    el.moveSearchInput.focus();
+    return;
+  }
+
+  moveSourceIds = null;
   if (!sourceId || sourceId === store.state.rootId) {
     showToast('Home cannot be moved');
     return;
@@ -3679,13 +3776,13 @@ function openMoveDialog(sourceId) {
 }
 
 function getMoveCandidates(sourceId, query) {
-  const currentParentId = store.getParentId(sourceId);
+  const excludedSources = moveSourceIds?.length ? moveSourceIds : [sourceId];
+  const currentParentId = moveSourceIds?.length > 1 ? null : store.getParentId(sourceId);
   const q = (query || '').trim();
   const candidates = [];
 
   for (const node of Object.values(store.state.nodes)) {
-    if (node.id === sourceId) continue;
-    if (store.isAncestor(sourceId, node.id)) continue;
+    if (excludedSources.some((sid) => sid === node.id || store.isAncestor(sid, node.id))) continue;
 
     const isRoot = node.id === store.state.rootId;
     const title = isRoot ? 'Home (top level)' : plainPreview(node.text) || 'Untitled bullet';
@@ -3793,19 +3890,33 @@ function highlightMoveIndex() {
 
 function executeMoveNode(targetParentId) {
   if (!moveSourceId || !targetParentId) return;
-  const srcNode = store.getNode(moveSourceId);
   const tgtNode = store.getNode(targetParentId);
-  if (!srcNode || !tgtNode) return;
+  if (!tgtNode) return;
 
   const pos = document.querySelector('input[name="move-position"]:checked')?.value || 'bottom';
   const insertIdx = pos === 'top' ? 0 : tgtNode.children.length;
-
-  const srcLabel = plainPreview(srcNode.text) || 'item';
   const tgtLabel = targetParentId === store.state.rootId ? 'Home' : plainPreview(tgtNode.text) || 'destination';
+
+  if (Array.isArray(moveSourceIds) && moveSourceIds.length > 0) {
+    const movedCount = store.moveNodes(moveSourceIds, targetParentId, insertIdx);
+    if (el.moveDialog?.open) el.moveDialog.close();
+    moveSourceId = null;
+    moveSourceIds = null;
+    clearSelection();
+    if (movedCount > 0) {
+      showToast(`Moved ${movedCount} item${movedCount === 1 ? '' : 's'} to “${tgtLabel}” (⌘Z to undo)`);
+    }
+    return;
+  }
+
+  const srcNode = store.getNode(moveSourceId);
+  if (!srcNode) return;
+  const srcLabel = plainPreview(srcNode.text) || 'item';
   const moved = store.moveNode(moveSourceId, targetParentId, insertIdx);
 
   if (el.moveDialog?.open) el.moveDialog.close();
   moveSourceId = null;
+  moveSourceIds = null;
 
   if (moved) {
     showToast(`Moved “${srcLabel}” to “${tgtLabel}” (⌘Z to undo)`);
@@ -5188,11 +5299,60 @@ document.addEventListener('click', (e) => {
   }
 });
 
+el.bulkSelectAllBtn?.addEventListener('click', () => {
+  const visible = getRenderedNodeOrder();
+  for (const id of visible) selectedNodeIds.add(id);
+  if (visible.length) lastSelectedNodeId = visible[visible.length - 1];
+  syncSelectionVisuals();
+});
+
+el.bulkCompleteBtn?.addEventListener('click', () => {
+  if (!selectedNodeIds.size) return;
+  const ids = Array.from(selectedNodeIds);
+  const anyOpen = ids.some((id) => !store.getNode(id)?.completed);
+  const count = store.setCompletedMany(ids, anyOpen);
+  clearSelection();
+  if (count > 0) {
+    showToast(`${anyOpen ? 'Completed' : 'Reopened'} ${count} item${count === 1 ? '' : 's'} (⌘Z to undo)`);
+  }
+});
+
+el.bulkMoveBtn?.addEventListener('click', () => {
+  if (!selectedNodeIds.size) return;
+  openMoveDialog(null, Array.from(selectedNodeIds));
+});
+
+el.bulkDeleteBtn?.addEventListener('click', () => {
+  if (!selectedNodeIds.size) return;
+  const count = store.deleteSubtrees(Array.from(selectedNodeIds));
+  selectedNodeIds.clear();
+  lastSelectedNodeId = null;
+  updateBulkBar();
+  if (count > 0) {
+    showToast(`Deleted ${count} item${count === 1 ? '' : 's'} (⌘Z to undo)`);
+  }
+});
+
+el.bulkClearBtn?.addEventListener('click', () => clearSelection());
+
 document.addEventListener('keydown', (e) => {
   if (isShareMode) return;
   const mod = e.metaKey || e.ctrlKey;
   const tag = document.activeElement?.tagName;
   const inInput = tag === 'INPUT' || tag === 'TEXTAREA';
+
+  if (selectedNodeIds.size > 0 && !inInput) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      clearSelection();
+      return;
+    }
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+      e.preventDefault();
+      el.bulkDeleteBtn?.click();
+      return;
+    }
+  }
 
   if (mod && e.key.toLowerCase() === 'k') {
     e.preventDefault();
